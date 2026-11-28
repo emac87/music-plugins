@@ -13,4 +13,9 @@ PID=$!
 ( sleep 900; kill -9 $PID 2>/dev/null ) & WATCH=$!
 wait $PID; RC=$?
 kill $WATCH 2>/dev/null
+# Omni Pads and Omni Keys (quick)
+for v in Pads Keys; do
+  TV="$B/Tests/omni_${v}_tests"; [ -x "$TV" ] || TV="$B/Tests/Release/omni_${v}_tests"
+  if [ -x "$TV" ]; then "$TV" "$B/test-output" >> "$LOG" 2>&1 || RC=1; else echo "missing omni_${v}_tests" >> "$LOG"; RC=1; fi
+done
 if [ $RC -eq 0 ]; then echo "TEST_MAC_RESULT=PASSED" | tee -a "$LOG"; else echo "TEST_MAC_RESULT=FAILED (exit $RC)" | tee -a "$LOG"; exit 1; fi

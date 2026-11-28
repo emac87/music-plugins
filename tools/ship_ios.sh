@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build one plug-in's iPad/iPhone app (AUv3 inside) and send it to TestFlight.
-#   ship_ios.sh ContourEQ|CaptureRack|Omnisampler
+#   ship_ios.sh ContourEQ|CaptureRack|Omnisampler|OmniPads|OmniKeys
 # Logs: tools/generate-<Plugin>.log (CMake) and build-ios-<Plugin>/tools/testflight.log (archive + upload)
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 P="$1"; cd "$(dirname "$0")/.." || exit 1
@@ -9,8 +9,10 @@ bash tools/sync.sh; [ $? -eq 2 ] && { echo "STOPPED: local changes not on GitHub
 case "$P" in
   ContourEQ)   OPT=-DBUILD_CONTOUR_EQ=ON;   B=contoureq ;;
   CaptureRack) OPT=-DBUILD_CAPTURE_RACK=ON; B=capturerack ;;
-  Omnisampler) OPT=-DBUILD_OMNISAMPLER=ON;  B=omnisampler ;;
-  *) echo "usage: ship_ios.sh ContourEQ|CaptureRack|Omnisampler"; exit 1 ;;
+  Omnisampler) OPT="-DBUILD_OMNISAMPLER=ON -DBUILD_OMNI_PADS_KEYS=OFF"; B=omnisampler ;;
+  OmniPads)    OPT=-DBUILD_OMNISAMPLER=ON;  B=omnipads ;;
+  OmniKeys)    OPT=-DBUILD_OMNISAMPLER=ON;  B=omnikeys ;;
+  *) echo "usage: ship_ios.sh ContourEQ|CaptureRack|Omnisampler|OmniPads|OmniKeys"; exit 1 ;;
 esac
 WB="$HOME/Documents/Claude Workbench/scripts/testflight"; source "$WB/asc.env"
 OUT="build-ios-$P"; mkdir -p tools "$OUT/tools"; GEN="tools/generate-$P.log"; : > "$GEN"; : > "$OUT/tools/testflight.log"

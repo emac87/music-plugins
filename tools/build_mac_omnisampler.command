@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build Omnisampler and Omnisampler FX on this Mac (Apple silicon only), run the tests (they also load
+# Build Omnisampler, Omni Pads and Omni Keys (each with its FX version) on this Mac (Apple silicon only), run the tests (they also load
 # Apple's DLS synth and the built VST3 inside Omnisampler and auto-sample them), package the result
-# like the GitHub build does, install it (AU, VST3, app) and run Apple's AU validation on both.
+# like the GitHub build does, install them (AU, VST3, app) and run Apple's AU validation on all six.
 #   Log: tools/build_mac.log     Last line: BUILD_MAC_RESULT=...
 # Uses the JUCE copy in Claude Workbench (the one the iPad/iPhone builds use), so nothing is downloaded.
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -23,7 +23,6 @@ cmake -S . -B "$B" -G "$GEN" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DBUILD
 say "Building (about ten minutes)..."
 cmake --build "$B" --config Release -j "$(sysctl -n hw.ncpu)" >> "$LOG" 2>&1 || fail "build"
 say "BUILT"
-A="$B/Omnisampler/Omnisampler_artefacts/Release"; F="$B/Omnisampler/OmnisamplerFX_artefacts/Release"
 
 say "Testing (details in tools/test_mac.log)..."
 TESTS=passed
@@ -31,21 +30,29 @@ bash "$ROOT/tools/test_mac_omnisampler.command" >> "$LOG" 2>&1 || TESTS=failed
 say "TESTS $TESTS"
 
 say "Packaging..."
-PKG="$B/pkg/Omnisampler"; rm -rf "$B/pkg"; mkdir -p "$PKG"
-cp -R "$A/AU/Omnisampler.component" "$A/VST3/Omnisampler.vst3" "$A/Standalone/Omnisampler.app" \
-      "$F/AU/Omnisampler FX.component" "$F/VST3/Omnisampler FX.vst3" "$PKG/" >> "$LOG" 2>&1 || fail "packaging (a built plug-in is missing)"
-for b in "$PKG"/*.component "$PKG"/*.vst3 "$PKG"/*.app; do codesign --force --deep --sign - "$b" >> "$LOG" 2>&1; done
-ZIP="$WB/installers/plugins/Omnisampler-macos.zip"
-[ -f "$ZIP" ] && mv -f "$ZIP" "$WB/installers/plugins/Omnisampler-macos.previous.zip"
-(cd "$B/pkg" && ditto -c -k --keepParent "Omnisampler" "$ZIP") >> "$LOG" 2>&1 || fail "zip"
+rm -rf "$B/pkg"
+# Each instrument ships with its FX version: Omnisampler, Omni Pads, Omni Keys.
+for p in "Omnisampler:Omnisampler:OmnisamplerFX" "OmniPads:Omni Pads:OmniPadsFX" "OmniKeys:Omni Keys:OmniKeysFX"; do
+  t="${p%%:*}"; rest="${p#*:}"; n="${rest%%:*}"; fxt="${rest#*:}"
+  A="$B/Omnisampler/${t}_artefacts/Release"; F="$B/Omnisampler/${fxt}_artefacts/Release"; PKG="$B/pkg/$n"
+  mkdir -p "$PKG"
+  cp -R "$A/AU/$n.component" "$A/VST3/$n.vst3" "$A/Standalone/$n.app" \
+        "$F/AU/$n FX.component" "$F/VST3/$n FX.vst3" "$PKG/" >> "$LOG" 2>&1 || fail "packaging $n (a built plug-in is missing)"
+  for b in "$PKG"/*.component "$PKG"/*.vst3 "$PKG"/*.app; do codesign --force --deep --sign - "$b" >> "$LOG" 2>&1; done
+  ZIP="$WB/installers/plugins/$t-macos.zip"
+  [ -f "$ZIP" ] && mv -f "$ZIP" "$WB/installers/plugins/$t-macos.previous.zip"
+  (cd "$B/pkg" && ditto -c -k --keepParent "$n" "$ZIP") >> "$LOG" 2>&1 || fail "zip $n"
+done
 
 say "Installing..."
-bash "$WB/scripts/plugins/install_plugin.sh" Omnisampler >> "$LOG" 2>&1 || fail "install"
+for t in Omnisampler OmniPads OmniKeys; do
+  bash "$WB/scripts/plugins/install_plugin.sh" "$t" >> "$LOG" 2>&1 || fail "install $t"
+done
 say "INSTALLED"
 
-say "Validating the Audio Units with auval (a minute or two)..."
+say "Validating the Audio Units with auval (a few minutes)..."
 AUVAL=passed
-for spec in "aumu Omns Emac" "aufx OmFx Emac"; do
+for spec in "aumu Omns Emac" "aufx OmFx Emac" "aumu OmPd Emac" "aufx OPFx Emac" "aumu OmKy Emac" "aufx OKFx Emac"; do
   code=$(echo "$spec" | cut -d' ' -f2)
   if auval -v $spec > "$ROOT/tools/auval_$code.log" 2>&1; then say "AUVAL PASSED: $spec"; else say "AUVAL FAILED: $spec (tools/auval_$code.log)"; AUVAL=failed; fi
 done

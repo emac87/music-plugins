@@ -11,6 +11,22 @@
 #ifndef OMNI_FX
  #define OMNI_FX 0     // 1 = this build is Omnisampler FX, the version for an effects slot
 #endif
+#ifndef OMNI_SECTION
+ #define OMNI_SECTION 0   // 0 = Omnisampler (Pads and Keys), 1 = Omni Pads, 2 = Omni Keys
+#endif
+namespace omni
+{
+    // Omni Pads and Omni Keys are Omnisampler with one section: same code, the other section hidden.
+    constexpr bool kHasPads = OMNI_SECTION != 2;
+    constexpr bool kHasKeys = OMNI_SECTION != 1;
+    constexpr bool kSingleSection = OMNI_SECTION != 0;
+    inline const char* productName (bool fx)
+    {
+        return OMNI_SECTION == 1 ? (fx ? "Omni Pads FX" : "Omni Pads")
+             : OMNI_SECTION == 2 ? (fx ? "Omni Keys FX" : "Omni Keys")
+             : (fx ? "Omnisampler FX" : "Omnisampler");
+    }
+}
 // Loading another instrument plug-in inside Omnisampler, for the Auto Sampler (Mac and Windows).
 #if (JUCE_PLUGINHOST_VST3 || JUCE_PLUGINHOST_AU) && ! JUCE_IOS && ! JUCE_ANDROID
  #define OMNI_HOSTING 1
@@ -33,7 +49,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return fx ? "Omnisampler FX" : "Omnisampler"; }
+    const juce::String getName() const override { return omni::productName (fx); }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return fx; }   // the Auto Sampler's notes
     double getTailLengthSeconds() const override { return 2.0; }

@@ -5,7 +5,8 @@ using namespace juce;
 using namespace omni;
 
 // Pads and Keys start on their own channels so one note never plays both (10 is the usual drum channel).
-static constexpr int kDefaultPadsChannel = 10, kDefaultKeysChannel = 1;
+// Omni Pads and Omni Keys have one section, so it answers every channel ("Any") unless the user picks one.
+static constexpr int kDefaultPadsChannel = omni::kSingleSection ? 0 : 10, kDefaultKeysChannel = omni::kSingleSection ? 0 : 1;
 static constexpr int kStateVersion = 2;   // 2: separate Pads/Keys channels by default
 
 AudioProcessorValueTreeState::ParameterLayout OmniProcessor::createLayout()
@@ -129,7 +130,8 @@ void OmniProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         GenericScopedTryLock<SpinLock> lock (instLock);
         if (lock.isLocked()) engine.setInstrument (current);
     }
-    const int padsCh = padsChannel(), keysCh = keysChannel();
+    // The section a build leaves out (Omni Pads / Omni Keys) gets channel -1, which no message has.
+    const int padsCh = omni::kHasPads ? padsChannel() : -1, keysCh = omni::kHasKeys ? keysChannel() : -1;
     engine.setOffline (isNonRealtime());
 
     // Recording and the Auto Sampler listen to the input; the Auto Sampler also sends its notes.
@@ -184,7 +186,7 @@ void OmniProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
        #if OMNI_HOSTING
         if (aud) { hostMidi.addEvent (meta.getMessage(), jlimit (0, jmax (0, n - 1), meta.samplePosition)); continue; }
        #endif
-        engine.handleLocal (meta.getMessage(), false);
+        engine.handleLocal (meta.getMessage(), ! omni::kHasKeys);   // Omni Pads: the keyboard plays the pads
     }
 
     // MIDI from a controller or the host is split by channel.

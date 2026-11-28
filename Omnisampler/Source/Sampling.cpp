@@ -220,7 +220,7 @@ StringArray OmniProcessor::midiOutputChoices()
     StringArray s;
     s.add (fx ? "Plug-in MIDI out (route it in the host)" : "No MIDI device");
    #if OMNI_VIRTUAL_MIDI
-    s.add ("Virtual port \"Omnisampler\"");
+    s.add ("Virtual port \"" + String (omni::productName (false)) + "\"");
    #endif
     midiDevices = MidiOutput::getAvailableDevices();
     for (auto& d : midiDevices) s.add (d.name);
@@ -235,7 +235,7 @@ void OmniProcessor::setMidiOutput (int index)
     int i = index - 1;
     if (i < 0) return;
    #if OMNI_VIRTUAL_MIDI
-    if (i == 0) midiOut = MidiOutput::createNewDevice ("Omnisampler");
+    if (i == 0) midiOut = MidiOutput::createNewDevice (omni::productName (false));
     --i;
    #endif
     if (midiOut == nullptr && isPositiveAndBelow (i, midiDevices.size())) midiOut = MidiOutput::openDevice (midiDevices[i].identifier);
@@ -266,7 +266,7 @@ Array<OmniProcessor::PluginChoice> OmniProcessor::instrumentPlugins (bool rescan
         {
             if (au && ! id.startsWithIgnoreCase ("AudioUnit:Synths/")) continue;   // instruments only
             const auto name = au ? f->getNameOfPluginFromIdentifier (id) : File::createFileWithoutCheckingPath (id).getFileNameWithoutExtension();
-            if (name.isEmpty() || name.startsWithIgnoreCase ("Omnisampler")) continue;
+            if (name.isEmpty() || name.startsWithIgnoreCase ("Omnisampler") || name.startsWithIgnoreCase ("Omni Pads") || name.startsWithIgnoreCase ("Omni Keys")) continue;
             pluginList.add ({ name, f->getName(), id });
         }
     }

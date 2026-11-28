@@ -580,7 +580,7 @@ OmniEditor::OmniEditor (OmniProcessor& p)
 {
     setLookAndFeel (&lnf);
     shownInst = proc.getInstrument();
-    logo.setText (proc.fx ? "OMNISAMPLER FX" : "OMNISAMPLER", dontSendNotification);
+    logo.setText (String (omni::productName (proc.fx)).toUpperCase(), dontSendNotification);
     logo.setFont (FontOptions (19.0f, Font::bold));
     logo.setColour (Label::textColourId, lnf.accent);
     voices.setColour (Label::textColourId, look::textDim);
@@ -612,6 +612,9 @@ OmniEditor::OmniEditor (OmniProcessor& p)
     for (auto* l : { &padsChLabel, &keysChLabel }) { l->setColour (Label::textColourId, look::textDim); l->setFont (FontOptions (11.0f)); l->setJustificationType (Justification::centredRight); }
 
     loadKitBtn.onClick = [this] { browseKit(); };
+    // Omni Keys has no kits: its own page loads and saves instruments (SFZ, DecentSampler...).
+    loadKitBtn.setVisible (omni::kHasPads);
+    saveKitBtn.setVisible (omni::kHasPads);
     saveKitBtn.onClick = [this] { saveKitAs(); };
     optionsBtn.setTooltip ("Options");
     optionsBtn.onClick = [this] { showOptionsMenu(); };
@@ -722,6 +725,8 @@ OmniEditor::OmniEditor (OmniProcessor& p)
                                                        &keyZoneEditor, &padVoicing, &keyVoicing, &optionsBtn, &layersPanel, &saveDsBtn, &addSynthBtn,
                                                        &padBottomTab[0], &padBottomTab[1] })
         addAndMakeVisible (c);
+    loadKitBtn.setVisible (omni::kHasPads);
+    saveKitBtn.setVisible (omni::kHasPads);
     for (auto* c : std::initializer_list<Component*> { &padOutput, &keysOutput, &padOutputLabel, &keysOutputLabel }) addChildComponent (c);
 
     // Small screens show one of these three panels at a time (see isCompact).
@@ -743,8 +748,9 @@ OmniEditor::OmniEditor (OmniProcessor& p)
     setResizeLimits (1000, 700, 2200, 1400);
    #endif
     setSize (1220, 800);
-    padsTab.setToggleState (true, dontSendNotification);
-    setView (false);
+    padsTab.setToggleState (omni::kHasPads, dontSendNotification);
+    keysTab.setToggleState (! omni::kHasPads, dontSendNotification);
+    setView (! omni::kHasPads);
     selectPad (0);
     lastSamplingSerial = proc.samplingSerial.load();
     if (proc.fx) setSampleView();   // the effect is there to sample: open on that page
@@ -781,6 +787,8 @@ void OmniEditor::setSampleView()
 
 void OmniEditor::setView (bool keys)
 {
+    if (! omni::kHasKeys) keys = false;   // Omni Pads / Omni Keys only have their own page
+    if (! omni::kHasPads) keys = true;
     showingKeys = keys;
     showingSample = false;
     sampleTab.setToggleState (false, dontSendNotification);
@@ -827,6 +835,9 @@ void OmniEditor::applyVisibility()
     show ({ &padOutput, &padOutputLabel }, outs && ! keys && (c ? detail == 2 : list));
     show ({ &keysOutput, &keysOutputLabel }, outs && keys && sound);
     voices.setVisible (true);
+    // Omni Pads / Omni Keys: the other section's tab and MIDI channel picker don't exist.
+    padsTab.setVisible (omni::kHasPads); padsCh.setVisible (omni::kHasPads); padsChLabel.setVisible (omni::kHasPads);
+    keysTab.setVisible (omni::kHasKeys); keysCh.setVisible (omni::kHasKeys); keysChLabel.setVisible (omni::kHasKeys);
     // The Sample page keeps the keyboard, to try a plug-in before sampling it and the result afterwards.
     if (sp) keyboard.setVisible (true);
     samplingPanel.setVisible (sp);
@@ -859,6 +870,13 @@ void OmniEditor::instrumentChosen (const File& f)
         const auto msg = proc.loadKit (f);
         refreshAll();
         if (msg.isNotEmpty()) showMessage ("Note", msg);
+        return;
+    }
+    if (! omni::kHasKeys && ! f.hasFileExtension ("zip"))
+    {
+        // Omni Pads plays kits. A .zip pack still opens, to unpack a kit's samples (iPhone/iPad).
+        showMessage ("Omni Pads opens kits", f.getFileName() + " is an instrument for a keyboard: open it in Omni Keys.\n\n"
+                     "Omni Pads opens .omni kits and .zip packs, and you can drop audio files on any pad.");
         return;
     }
     if (f.isDirectory())
@@ -917,8 +935,9 @@ void OmniEditor::showLoadMenu (Component& target, bool withKits)
         for (int i = 0; i < kits.size(); ++i) m.addItem (100 + i, kits[i].getFileNameWithoutExtension());
         if (! kits.isEmpty()) m.addSeparator();
     }
-    m.addItem (1, withKits ? "File (.omni kit, .sf2, .dslibrary, .zip...)..." : "File (.sf2, .dslibrary, .zip...)...");
-    m.addItem (2, "Folder (SFZ or DecentSampler with its samples)...");
+    if (! omni::kHasKeys) m.addItem (1, "File (.omni kit or .zip pack)...");
+    else m.addItem (1, withKits ? "File (.omni kit, .sf2, .dslibrary, .zip...)..." : "File (.sf2, .dslibrary, .zip...)...");
+    if (omni::kHasKeys) m.addItem (2, "Folder (SFZ or DecentSampler with its samples)...");
     m.showMenuAsync (look::menuFor (&target),
                      [safe = Component::SafePointer<OmniEditor> (this), kits] (int r)
     {
@@ -932,7 +951,7 @@ void OmniEditor::showLoadMenu (Component& target, bool withKits)
 // Asks for a name, then saves into the app's Documents folder (it shows up in the Files app).
 void OmniEditor::askNameThen (const String& title, const String& initial, std::function<void (String)> then)
 {
-    auto* w = new AlertWindow (title, "Saved in the Files app under On My iPhone > Omnisampler.", MessageBoxIconType::NoIcon, this);
+    auto* w = new AlertWindow (title, "Saved in the Files app under On My iPhone > " + String (omni::productName (false)) + ".", MessageBoxIconType::NoIcon, this);
     w->addTextEditor ("name", initial);
     w->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
     w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
@@ -990,8 +1009,8 @@ void OmniEditor::browseKit()
    #if JUCE_IOS
     showLoadMenu (loadKitBtn, true);
    #else
-    chooser = std::make_unique<FileChooser> ("Load kit, SFZ or DecentSampler", File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Omnisampler"),
-                                             "*.omni;" + OmniProcessor::instrumentPatterns());
+    chooser = std::make_unique<FileChooser> (omni::kHasKeys ? "Load kit, SFZ or DecentSampler" : "Load kit", File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Omnisampler"),
+                                             omni::kHasKeys ? "*.omni;" + OmniProcessor::instrumentPatterns() : String ("*.omni;*.zip"));
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
                           [this] (const FileChooser& fc) { if (fc.getResult().existsAsFile()) instrumentChosen (fc.getResult()); });
    #endif
@@ -1087,8 +1106,10 @@ void OmniEditor::applyTouchVelocity()
 void OmniEditor::showOptionsMenu()
 {
     PopupMenu m;
-    m.addItem (3, "Velocity-sensitive on-screen pads and keys", true, proc.touchVelocity.load());
-    m.addItem (4, "(pads: louder towards the top; keys: louder towards the bottom)", false, false);
+    m.addItem (3, omni::kSingleSection ? (omni::kHasPads ? "Velocity-sensitive on-screen pads" : "Velocity-sensitive on-screen keys")
+                                       : "Velocity-sensitive on-screen pads and keys", true, proc.touchVelocity.load());
+    m.addItem (4, omni::kSingleSection ? (omni::kHasPads ? "(louder towards the top of a pad)" : "(louder towards the bottom of a key)")
+                                       : "(pads: louder towards the top; keys: louder towards the bottom)", false, false);
     m.addSeparator();
     m.addItem (1, "Stream long samples from disk", true, proc.isStreaming());
     m.addItem (2, "(applies to samples loaded afterwards)", false, false);
@@ -1263,13 +1284,11 @@ void OmniEditor::resized()
         // The MIDI channel pickers sit in the top bar when they fit (phone on its side, iPad), dropping
         // the logo first if that makes the room; on a narrow screen they get a row of their own.
         const int chNeed = 324;   // two MIDI channel pickers and the voice count
-        const int fixedW = 64 + 4 + 64 + (sampleTab.isVisible() ? 68 : 0) + 76 + 4 + 76 + 4 + 34 + (masterKnob.isVisible() ? 54 : 0) + 16;
+        const int fixedW = (omni::kSingleSection ? 64 : 64 + 4 + 64) + (sampleTab.isVisible() ? 68 : 0) + 76 + 4 + 76 + 4 + 34 + (masterKnob.isVisible() ? 54 : 0) + 16;
         const bool chInline = r.getWidth() - fixedW >= chNeed;
         logo.setVisible (r.getWidth() >= 520 && (! chInline || r.getWidth() - fixedW - 132 >= chNeed));
         if (logo.isVisible()) logo.setBounds (top.removeFromLeft (132));
-        padsTab.setBounds (top.removeFromLeft (64).reduced (0, 3)); top.removeFromLeft (4);
-        keysTab.setBounds (top.removeFromLeft (64).reduced (0, 3));
-        if (sampleTab.isVisible()) { top.removeFromLeft (4); sampleTab.setBounds (top.removeFromLeft (64).reduced (0, 3)); }
+        layoutTabs (top, 64, 3);
         if (masterKnob.isVisible()) { masterKnob.setBounds (top.removeFromRight (48)); top.removeFromRight (6); }
         optionsBtn.setBounds (top.removeFromRight (34).reduced (0, 3)); top.removeFromRight (4);
         saveKitBtn.setBounds (top.removeFromRight (76).reduced (0, 3)); top.removeFromRight (4);
@@ -1280,7 +1299,8 @@ void OmniEditor::resized()
         chRow = chRow.withSizeKeepingCentre (chRow.getWidth(), 32);
         voices.setJustificationType (Justification::centredRight);
         voices.setBounds (chRow.removeFromRight (jmin (44, chRow.getWidth() / 6)));
-        auto padsHalf = chRow.removeFromLeft (chRow.getWidth() / 2), keysHalf = chRow;
+        auto padsHalf = chRow.removeFromLeft (omni::kSingleSection ? chRow.getWidth() : chRow.getWidth() / 2), keysHalf = chRow;
+        if (! omni::kHasPads) std::swap (padsHalf, keysHalf);
         keysHalf.removeFromLeft (6);
         padsChLabel.setBounds (padsHalf.removeFromLeft (58)); padsHalf.removeFromLeft (4); padsCh.setBounds (padsHalf.removeFromLeft (jmin (88, padsHalf.getWidth())).reduced (0, 1));
         keysChLabel.setBounds (keysHalf.removeFromLeft (58)); keysHalf.removeFromLeft (4); keysCh.setBounds (keysHalf.removeFromLeft (jmin (88, keysHalf.getWidth())).reduced (0, 1));
@@ -1295,9 +1315,7 @@ void OmniEditor::resized()
     const int logoW = proc.fx ? 196 : 160;
     logo.setVisible (r.getWidth() >= logoW + 940);
     if (logo.isVisible()) logo.setBounds (top.removeFromLeft (logoW));
-    padsTab.setBounds (top.removeFromLeft (76).reduced (0, 9)); top.removeFromLeft (4);
-    keysTab.setBounds (top.removeFromLeft (76).reduced (0, 9));
-    if (sampleTab.isVisible()) { top.removeFromLeft (4); sampleTab.setBounds (top.removeFromLeft (76).reduced (0, 9)); }
+    layoutTabs (top, 76, 9);
     top.removeFromLeft (14);
     voices.setBounds (top.removeFromLeft (72));
     voices.setJustificationType (Justification::centredLeft);
@@ -1305,11 +1323,24 @@ void OmniEditor::resized()
     optionsBtn.setBounds (top.removeFromRight (34).reduced (0, 9)); top.removeFromRight (4);
     saveKitBtn.setBounds (top.removeFromRight (80).reduced (0, 9)); top.removeFromRight (4);
     loadKitBtn.setBounds (top.removeFromRight (80).reduced (0, 9)); top.removeFromRight (12);
-    keysCh.setBounds (top.removeFromRight (80).reduced (0, 10)); keysChLabel.setBounds (top.removeFromRight (70)); top.removeFromRight (6);
-    padsCh.setBounds (top.removeFromRight (80).reduced (0, 10)); padsChLabel.setBounds (top.removeFromRight (70));
+    if (omni::kHasKeys) { keysCh.setBounds (top.removeFromRight (80).reduced (0, 10)); keysChLabel.setBounds (top.removeFromRight (70)); top.removeFromRight (6); }
+    if (omni::kHasPads) { padsCh.setBounds (top.removeFromRight (80).reduced (0, 10)); padsChLabel.setBounds (top.removeFromRight (70)); }
     r.removeFromTop (6);
     if (showingSample) layoutSample (r);
     else if (showingKeys) layoutKeys (r); else layoutPads (r);
+}
+
+// The page tabs at the left of the top bar: Pads, Keys (whichever this build has) and Sample.
+void OmniEditor::layoutTabs (Rectangle<int>& top, int w, int inset)
+{
+    bool first = true;
+    for (auto* t : { &padsTab, &keysTab, &sampleTab })
+    {
+        if (! t->isVisible()) continue;
+        if (! first) top.removeFromLeft (4);
+        t->setBounds (top.removeFromLeft (w).reduced (0, inset));
+        first = false;
+    }
 }
 
 // The Sample page: the sampling panel with the keyboard under it.

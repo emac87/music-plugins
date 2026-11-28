@@ -82,7 +82,7 @@ SamplingPanel::SamplingPanel (OmniEditor& e) : ed (e), proc (e.proc)
     };
 
     // ---- record ----
-    noInput.setText ("The instrument has no audio input inside a DAW. To record sound, put Omnisampler FX in an effects slot, "
+    noInput.setText ("The instrument has no audio input inside a DAW. To record sound, put " + String (omni::productName (true)) + " in an effects slot, "
                      "or open the standalone app. The Auto Sampler on the right can still sample a plug-in.", dontSendNotification);
     noInput.setFont (FontOptions (12.5f));
     noInput.setColour (Label::textColourId, look::text);
@@ -101,10 +101,14 @@ SamplingPanel::SamplingPanel (OmniEditor& e) : ed (e), proc (e.proc)
     threshold.onValueChange = [this] { repaint (meterArea); };
     for (int b : { 1, 2, 4, 8, 16 }) barsBox.addItem (String (b) + (b == 1 ? " bar" : " bars"), b);
     barsBox.setSelectedId (1, dontSendNotification);
-    recTarget.addItem ("The pad below (replaces its samples)", 1);
-    recTarget.addItem ("The pad below, as another velocity layer", 2);
-    recTarget.addItem ("The Keys, at the note it hears", 3);
-    recTarget.setSelectedId (1, dontSendNotification);
+    // Omni Pads records onto pads only, Omni Keys onto the keys only.
+    if (omni::kHasPads)
+    {
+        recTarget.addItem ("The pad below (replaces its samples)", 1);
+        recTarget.addItem ("The pad below, as another velocity layer", 2);
+    }
+    if (omni::kHasKeys) recTarget.addItem ("The Keys, at the note it hears", 3);
+    recTarget.setSelectedId (omni::kHasPads ? 1 : 3, dontSendNotification);
     recTarget.onChange = [this] { updateEnablement(); };
     padName.setJustificationType (Justification::centred);
     padPrev.onClick = [this] { ed.selectPad (jmax (0, ed.selectedPad - 1)); };
@@ -114,7 +118,8 @@ SamplingPanel::SamplingPanel (OmniEditor& e) : ed (e), proc (e.proc)
     addRow (recRows, "Start level", threshold);
     addRow (recRows, "Length", barsBox);
     addRow (recRows, "Put it on", recTarget);
-    addRow (recRows, "Pad", padPicker);
+    if (omni::kHasPads) addRow (recRows, "Pad", padPicker);
+    else padPicker.setVisible (false);
     trimBtn.setToggleState (true, dontSendNotification);
     normBtn.setToggleState (true, dontSendNotification);
     monitorBtn.setToggleState (proc.monitorInput.load(), dontSendNotification);
@@ -160,9 +165,9 @@ SamplingPanel::SamplingPanel (OmniEditor& e) : ed (e), proc (e.proc)
     layerRow.add (layersBox, 0.5f); layerRow.add (rrBox, 0.5f);
     bar (holdSlider, 0.1, 20.0, 0.1, 2.0, " s");
     bar (tailSlider, 0.1, 20.0, 0.1, 1.5, " s");
-    destBox.addItem ("An instrument on the Keys", 1);
-    destBox.addItem ("A kit: one pad per note, from the selected pad", 2);
-    destBox.setSelectedId (1, dontSendNotification);
+    if (omni::kHasKeys) destBox.addItem ("An instrument on the Keys", 1);
+    if (omni::kHasPads) destBox.addItem ("A kit: one pad per note, from the selected pad", 2);
+    destBox.setSelectedId (omni::kHasKeys ? 1 : 2, dontSendNotification);
     nameEdit.setText ("Auto Sampled", dontSendNotification);
     for (auto* c : { &fromNote, &toNote, &stepBox, &layersBox, &rrBox, &destBox }) c->onChange = [this] { updateSummary(); };
     holdSlider.onValueChange = [this] { updateSummary(); };
@@ -223,7 +228,8 @@ void SamplingPanel::visibilityChanged()
     if (proc.fx && ! triedDefaultMidi && proc.midiOutputIndex() == 0 && proc.virtualMidiChoice() > 0 && (host.isLogic() || host.isGarageBand() || host.isMainStage()))
     {
         proc.setMidiOutput (proc.virtualMidiChoice());
-        status.setText ("Auto Sampler in Logic: put Omnisampler FX after the instrument, keep that track selected, and its notes arrive through the \"Omnisampler\" MIDI port.", dontSendNotification);
+        status.setText ("Auto Sampler in Logic: put " + String (omni::productName (true)) + " after the instrument, keep that track selected, and its notes arrive through the \""
+                        + String (omni::productName (false)) + "\" MIDI port.", dontSendNotification);
     }
     triedDefaultMidi = true;
     midiOutBox.setSelectedItemIndex (jlimit (0, jmax (0, choices.size() - 1), proc.midiOutputIndex()), dontSendNotification);

@@ -128,7 +128,7 @@ public:
     void parentHierarchyChanged() override { resized(); }
 
     OmniProcessor& proc;
-    look::PluginLook lnf { juce::Colour (0xff8f7bff) };
+    look::PluginLook lnf { juce::Colour (OMNI_SECTION == 1 ? 0xffff8a4cu : OMNI_SECTION == 2 ? 0xff78a8ffu : 0xff8f7bffu) };   // Omni Pads orange, Omni Keys blue
     int bank = 0, selectedPad = 0, selectedPadZone = 0, selectedKeyZone = 0;
     bool showingKeys = false;
     bool showingSample = false;   // the Sample page (recording and the Auto Sampler) instead of Pads or Keys
@@ -151,6 +151,7 @@ private:
     void layoutPadsCompact (juce::Rectangle<int>);
     void layoutKeysCompact (juce::Rectangle<int>);
     void layoutSample (juce::Rectangle<int>);
+    void layoutTabs (juce::Rectangle<int>& top, int tabWidth, int inset);
     void applyVisibility();
     void browseKeySamples();
     void browseInstrument();
