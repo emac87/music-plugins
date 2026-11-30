@@ -1,0 +1,144 @@
+name: Lockstep
+options:
+  bundleIdPrefix: com.emac
+  deploymentTarget:
+    macOS: "13.0"
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 4YRKXPJ3P5
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+targets:
+  # ---------- Mac ----------
+  LockstepMac:
+    type: application
+    platform: macOS
+    sources: [App, Shared]
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.emac.Lockstep
+        PRODUCT_NAME: Lockstep
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Lockstep
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        LSApplicationCategoryType: public.app-category.music
+        NSHumanReadableCopyright: Evan McIntosh
+    entitlements:
+      path: App/Lockstep.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [4YRKXPJ3P5.com.emac.lockstep]
+    dependencies:
+      - target: LockstepMacAU
+        embed: true
+  LockstepMacAU:
+    type: app-extension
+    platform: macOS
+    sources: [AUCommon, AUMac, Shared/Engine, Shared/UI]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.emac.Lockstep.AU
+        PRODUCT_NAME: LockstepAU
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+    info:
+      path: AUMac/Info.plist
+      properties:
+        CFBundleDisplayName: Lockstep
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.AudioUnit-UI
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).AudioUnitViewController
+          NSExtensionAttributes:
+            AudioComponents:
+              - name: "Lockstep: Drum + Melody Generator"
+                description: Drum + Melody Generator
+                manufacturer: LkSt
+                type: aumi
+                subtype: lkst
+                version: 65536
+                sandboxSafe: true
+                tags: [MIDI]
+    entitlements:
+      path: AUMac/LockstepAU.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [4YRKXPJ3P5.com.emac.lockstep]
+    dependencies:
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreAudioKit.framework
+  # ---------- iOS ----------
+  LockstepiOS:
+    type: application
+    platform: iOS
+    sources: [AppiOS, Shared]
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.emac.Lockstep
+        PRODUCT_NAME: Lockstep
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: AppiOS/Info.plist
+      properties:
+        CFBundleDisplayName: Lockstep
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false
+    dependencies:
+      - target: LockstepiOSAU
+        embed: true
+  LockstepiOSAU:
+    type: app-extension
+    platform: iOS
+    sources: [AUCommon, AUiOS, Shared/Engine, Shared/UI]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.emac.Lockstep.AU
+        PRODUCT_NAME: LockstepAU
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: AUiOS/Info.plist
+      properties:
+        CFBundleDisplayName: Lockstep
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.AudioUnit-UI
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).AudioUnitViewController
+          NSExtensionAttributes:
+            AudioComponents:
+              - name: "Lockstep: Drum + Melody Generator"
+                description: Drum + Melody Generator
+                manufacturer: LkSt
+                type: aumi
+                subtype: lkst
+                version: 65536
+                sandboxSafe: true
+                tags: [MIDI]
+    dependencies:
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreAudioKit.framework

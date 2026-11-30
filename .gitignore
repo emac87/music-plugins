@@ -4,3 +4,8 @@ build*/
 xcuserdata/
 tools/backup-*/
 *.log
+backups/
+backups_local/
+JUCE
+*.ipa
+*.xcarchive
