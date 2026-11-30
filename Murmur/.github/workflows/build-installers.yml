@@ -1,0 +1,41 @@
+# Builds the Mac .pkg and the Windows setup.exe on GitHub's machines.
+# Push this project to a GitHub repo, then open the Actions tab: each run has
+# "Murmur-mac-installer" and "Murmur-windows-installer" downloads at the bottom.
+name: Build installers
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal plug-ins and .pkg
+        run: bash installer/mac/make-pkg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Murmur-mac-installer
+          path: dist/*.pkg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build-win -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build-win --config Release --parallel
+      - name: Make installer
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(Murmur VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DMyAppVersion=$ver" installer\windows\Murmur.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Murmur-windows-installer
+          path: dist/*.exe

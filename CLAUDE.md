@@ -14,13 +14,14 @@ push at the end. Every push builds the root CMake plug-ins on GitHub Actions (Ma
 | Lockstep | Lockstep (AUv3 MIDI generator, XcodeGen) | https://claude.ai/artifact/5sKY1jxy2AJVkL5uLhSNmf |
 | DrumBridge | DrumBridge (AUv3 MIDI FX, XcodeGen) | https://claude.ai/artifact/21bMGPxqJU9CucynQiwCFE |
 | Roomprint | Roomprint | https://claude.ai/artifact/VonofLQFoes8RxwVbb8L6t |
+| Murmur | Murmur (audio to MIDI, AU/VST3 + iPhone/iPad AUv3) | https://claude.ai/artifact/JRkafXbYLSbCXH6KMDEexF |
 
 Read only the brief of the plug-in being worked on: its outline, "Next up" and the newest Session log rows.
 Update it and add a one-line Session log entry at the end of every session.
 
 ## Layout
 - ContourEQ, CaptureRack, Omnisampler share the root CMakeLists.txt and Shared/ (PluginLook.h).
-- Omnidelay, Omniverb, Shatterbeat, Roomprint have their own CMakeLists.txt; Lockstep and DrumBridge are XcodeGen
+- Omnidelay, Omniverb, Shatterbeat, Roomprint, Murmur have their own CMakeLists.txt; Lockstep and DrumBridge are XcodeGen
   (project.yml). They build on their own from their folder and are not in the root build or CI yet.
 - Dock launchers: ~/Documents/My Apps/<plug-in>. TestFlight: ~/Documents/Claude Workbench/scripts/testflight.
 - JUCE for the standalone folders is a symlink to ~/Documents/Claude Workbench/JUCE (not in git).
