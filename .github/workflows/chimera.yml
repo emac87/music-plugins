@@ -1,7 +1,7 @@
 name: Chimera
 
 # Builds Chimera (Chimera/ folder) and publishes it at a permanent link:
-#   https://github.com/emac87/plugins-/releases/download/chimera-latest/Chimera-macos.zip
+#   https://github.com/emac87/music-plugins/releases/download/chimera-latest/Chimera-macos.zip
 #   (also Chimera-windows.zip and chimera.html)
 # The "Install or Update Chimera" launcher on Evan's Mac downloads from there.
 on:

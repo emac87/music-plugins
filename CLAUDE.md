@@ -1,11 +1,11 @@
-# EvanPlugins — Claude Code instructions
+# music-plugins — Claude Code instructions
 
 > **FIRST SESSION ONLY — do this before anything else.** Remind Evan in your first reply that the Nov 30 commits
 > (6 plug-ins moved in, Murmur, Chimera + its GitHub build, DoubleTake) are waiting, and offer to push them now:
 > `git push origin main`. Then check the "Chimera" workflow run publishes the chimera-latest release.
 > Once done, delete this note from CLAUDE.md, commit and push.
 
-Evan's audio plug-ins, one repo (github.com/emac87/plugins-). GitHub is the source of truth: pull at the start,
+Evan's audio plug-ins, one repo (github.com/emac87/music-plugins). GitHub is the source of truth: pull at the start,
 push at the end. Every push builds the root CMake plug-ins on GitHub Actions (Mac + Windows).
 
 | Folder | Plug-in | Brief (status + Next up live there) |

@@ -3,7 +3,7 @@
 bash "$(dirname "$0")/sync.sh"
 rc=$?
 case $rc in
-  0) osascript -e 'display notification "EvanPlugins matches GitHub" with title "Sync from GitHub"' ;;
+  0) osascript -e 'display notification "music-plugins matches GitHub" with title "Sync from GitHub"' ;;
   2) osascript -e 'display notification "Local changes - not synced. Tell Claude." with title "Sync from GitHub"' ;;
   *) osascript -e 'display notification "Could not sync - see tools/sync.log" with title "Sync from GitHub"' ;;
 esac

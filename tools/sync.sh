@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keeps ~/Documents/EvanPlugins identical to GitHub (emac87/plugins-, branch main).
+# Keeps ~/Documents/music-plugins identical to GitHub (emac87/music-plugins, branch main).
 # GitHub is the one source of truth: changes are pushed there first, then this pulls them.
 #   - First run: turns the folder into a git checkout of origin/main (files already here are kept;
 #     tracked files are made to match GitHub).
@@ -8,7 +8,7 @@
 # Log: tools/sync.log. Run by tools/Sync from GitHub.command, ship_ios.sh and the Mac build scripts.
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 cd "$(dirname "$0")/.." || exit 1
-REPO=https://github.com/emac87/plugins-.git
+REPO=https://github.com/emac87/music-plugins.git
 LOG=tools/sync.log
 say() { echo "$(date '+%Y-%m-%d %H:%M') $*" | tee -a "$LOG"; }
 

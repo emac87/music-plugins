@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build Chimera's iPad/iPhone app (AUv3 inside) on the Mac and send it to TestFlight.
-# Run from ~/Documents/EvanPlugins/Chimera (the "Ship Chimera to TestFlight" launcher runs it).
+# Run from ~/Documents/music-plugins/Chimera (the "Ship Chimera to TestFlight" launcher runs it).
 # Logs: tools/generate-ios.log (CMake) and build-ios/tools/testflight.log (archive + upload)
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 cd "$(dirname "$0")/.." || exit 1
