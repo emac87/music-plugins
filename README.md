@@ -1,30 +1,33 @@
 # Plugins
 
-Three audio plug-ins, each built as **AU (Mac), VST3 (Mac + Windows) and a Standalone app** with JUCE 8.
+Audio plug-ins, each built as **AU (Mac), VST3 (Mac + Windows) and a Standalone app** with JUCE 8.
 
 | Plug-in | What it is |
 | --- | --- |
 | **Contour EQ** | Visual 24-band EQ: big analyser, click-to-add bands, 9 shapes, cuts to 96 dB/oct, stereo/L/R/mid/side per band, dynamic EQ with external sidechain, Match EQ (reference from a file or the sidechain), A/B, undo, presets. |
 | **Capture Rack** | NAM loader: 3 slots (series in any order, or parallel with level/pan), A1 and the newer A2 models, automatic resampling, per-slot gate, cab IR slot, tone EQ, a local library with category folders and favourites, and a TONE3000 browser that downloads captures into those folders. |
 | **Omnisampler** | Sampler with a Pads section (4 banks x 16) and a Keys section. Drop many files and it sets velocity layers by loudness (or round robins); on Keys it reads notes from file names, metadata or the audio itself. Drum-synth layers on pads (kick, snare, tom, hats, cymbal, clap, perc/FM, noise, 808) stack with the samples. 16 stereo outputs (pick one per pad and for the keys). Long samples stream from disk. Opens SFZ, DecentSampler (.dspreset, .dslibrary), SoundFont (.sf2), EXS24 (.exs), Ableton Sampler/Simpler (.adv), unlocked Kontakt (.nki, incl. .ncw samples), zips of those, and audio files; saves kits, SFZ and DecentSampler. The **Sample** page records from the audio input onto a pad or the keys (record/stop, start on sound, or a number of bars) and has an **Auto Sampler** that plays an instrument across a note range at several velocities and builds a velocity-layered instrument for the Keys or a kit for the Pads. **Omnisampler FX** (AU and VST3, Mac and Windows) is the same sampler as an effect: it sits in an effects slot, passes the audio through and samples what comes in. |
-| **Omni Pads** / **Omni Keys** | Omnisampler split in two, built from the same code (`OMNI_SECTION` 1 / 2): Omni Pads has only the Pads section, Omni Keys only the Keys section, each with every feature that section has in Omnisampler (synth layers, outputs, streaming, formats, the Sample page and Auto Sampler). Each answers every MIDI channel by default and has its own FX version (Omni Pads FX, Omni Keys FX). Kits (.omni) open in Omnisampler and Omni Pads. Omnisampler stays as it was. |
+| **Omni Pads** / **Omni Keys** | Omnisampler split in two, each in its own folder with its own copy of the code (`OMNI_SECTION` 1 / 2): Omni Pads has only the Pads section, Omni Keys only the Keys section, each with every feature that section has in Omnisampler (synth layers, outputs, streaming, formats, the Sample page and Auto Sampler). Each answers every MIDI channel by default and has its own FX version (Omni Pads FX, Omni Keys FX). Kits (.omni) open in Omnisampler and Omni Pads. Omnisampler stays as it was. |
 
 ## Getting the builds
 
-Every push builds everything on GitHub (Actions tab -> latest run -> Artifacts):
-`plugins-macos` (one zip per plug-in with .component, .vst3 and .app) and `plugins-windows` (.vst3 and .exe).
+Each plug-in is its own project in its own folder (`ContourEQ`, `CaptureRack`, `Omnisampler`, `OmniPads`, `OmniKeys`), with its
+own GitHub build that runs when that folder changes (Actions tab -> the plug-in's latest run -> Artifacts):
+`<Folder>-macos` (zip with .component, .vst3 and .app) and `<Folder>-windows` (.vst3 and .exe).
 Builds are not signed/notarised; each zip has a README with install steps.
 
 ## Building locally
+
+From the plug-in's folder:
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release        # or -G Xcode on a Mac
 cmake --build build
 ```
 
-Options: `-DBUILD_CONTOUR_EQ=OFF`, `-DBUILD_CAPTURE_RACK=OFF`, `-DBUILD_OMNISAMPLER=OFF` to skip one,
-`-DBUILD_TESTS=ON` for the headless tests (`ctest --test-dir build`), and `-DJUCE_DIR_LOCAL=...`,
-`-DNAM_DIR_LOCAL=...`, `-DEIGEN_DIR_LOCAL=...` to use local copies instead of downloading.
+Options: `-DBUILD_TESTS=ON` for the headless tests (`ctest --test-dir build`) and `-DJUCE_DIR_LOCAL=...`
+(Capture Rack also `-DNAM_DIR_LOCAL=...`, `-DEIGEN_DIR_LOCAL=...`) to use local copies instead of downloading.
+On Evan's Mac: `tools/build_mac.command` (build, test, install) and `tools/ship_ios.sh` (TestFlight) in each folder.
 
 ## Notes
 

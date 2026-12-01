@@ -1,0 +1,123 @@
+name: Omnisampler
+
+# Builds Omnisampler (Omnisampler/ folder) on its own: Mac, Windows, iPhone/iPad compile check, Linux tests.
+# Runs only when this plug-in (or this file) changes. Downloads: Actions tab -> latest "Omnisampler" run -> Artifacts.
+on:
+  push:
+    paths: ["Omnisampler/**", ".github/workflows/omnisampler.yml"]
+  pull_request:
+    paths: ["Omnisampler/**", ".github/workflows/omnisampler.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: Omnisampler
+
+jobs:
+  macos:
+    name: macOS (AU, VST3, Standalone)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          set -e
+          t="Omnisampler"; n="Omnisampler"; a="build/${t}_artefacts/Release"; d="pkg/$n"
+          mkdir -p "$d"
+          cp -R "$a/AU/$n.component" "$a/VST3/$n.vst3" "$a/Standalone/$n.app" "$d/"
+          for b in "$d/$n.component" "$d/$n.vst3" "$d/$n.app"; do codesign --force --deep --sign - "$b"; done
+          printf '%s\n' "$n" "" \
+            "$n.app        Standalone: drag to Applications. First launch: System Settings > Privacy & Security > Open Anyway." \
+            "$n.component  Audio Unit (Logic, GarageBand, ELooper): copy to ~/Library/Audio/Plug-Ins/Components/" \
+            "$n.vst3       VST3: copy to ~/Library/Audio/Plug-Ins/VST3/" "" \
+            "Not notarised. If a host won't load it, run in Terminal:" \
+            "  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/\"$n.component\" ~/Library/Audio/Plug-Ins/VST3/\"$n.vst3\"" \
+            > "$d/README.txt"
+          # The FX version (the effect that samples from its input) ships in the same zip.
+          fx="build/${t}FX_artefacts/Release"
+          cp -R "$fx/AU/$n FX.component" "$fx/VST3/$n FX.vst3" "$d/"
+          for b in "$d/$n FX.component" "$d/$n FX.vst3"; do codesign --force --deep --sign - "$b"; done
+          printf '%s\n' "" \
+            "$n FX.component / .vst3  The effect version: put it in an effects slot to sample what comes in." \
+            "                         Copy them to the same two folders." >> "$d/README.txt"
+          (cd pkg && ditto -c -k --keepParent "$n" "../$t-macos.zip")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omnisampler-macos
+          path: Omnisampler/Omnisampler-macos.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Omnisampler-screenshots-macos
+          path: Omnisampler/build/test-output/*.png
+          if-no-files-found: ignore
+
+  ios:
+    name: iOS (AUv3 inside the app, unsigned compile check)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+      - name: Build
+        run: xcodebuild -project build-ios/Omnisampler.xcodeproj -target Omnisampler_Standalone -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO -quiet
+
+  windows:
+    name: Windows (VST3, Standalone)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DBUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Release --target Omnisampler_VST3 Omnisampler_Standalone OmnisamplerFX_VST3 omni_tests
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package
+        shell: pwsh
+        run: |
+          $t = "Omnisampler"; $n = "Omnisampler"; $a = "build/${t}_artefacts/Release"; $d = "pkg/$n"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item -Recurse "$a/VST3/$n.vst3" $d/
+          Copy-Item "$a/Standalone/$n.exe" $d/
+          Copy-Item -Recurse "build/${t}FX_artefacts/Release/VST3/$n FX.vst3" $d/
+          @("$n", "", "$n.exe   Standalone: run it from anywhere. SmartScreen may warn (not signed): More info > Run anyway.",
+            "$n.vst3  VST3: copy the whole folder to C:\Program Files\Common Files\VST3\ and rescan in your DAW.") | Set-Content "$d/README.txt"
+          Compress-Archive -Path $d -DestinationPath "$t-windows.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omnisampler-windows
+          path: Omnisampler/Omnisampler-windows.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux (tests)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxcomposite-dev libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev ninja-build
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
+      - name: Build tests
+        run: cmake --build build --target omni_tests Omnisampler_VST3
+      - name: Test
+        # The tests also load the freshly built VST3 inside Omnisampler and auto-sample it.
+        env:
+          OMNI_HOST_VST3: ${{ github.workspace }}/Omnisampler/build/Omnisampler_artefacts/Release/VST3/Omnisampler.vst3
+        run: ctest --test-dir build --output-on-failure

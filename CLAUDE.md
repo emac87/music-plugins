@@ -1,13 +1,15 @@
 # music-plugins — Claude Code instructions
 
 Evan's audio plug-ins, one repo (github.com/emac87/music-plugins). GitHub is the source of truth: pull at the start,
-push at the end. Every push builds the root CMake plug-ins on GitHub Actions (Mac + Windows).
+push at the end. Every plug-in is its own independent project: nothing is shared between folders.
 
 | Folder | Plug-in | Brief (status + Next up live there) |
 | --- | --- | --- |
 | ContourEQ | Contour EQ | https://claude.ai/artifact/6wZwvVXb3mUyL7Vr2aoez2 |
 | CaptureRack | Capture Rack (NAM loader) | https://claude.ai/artifact/4RYdjCDgpkZF9atFTssU32 |
-| Omnisampler | Omnisampler, Omni Pads, Omni Keys | https://claude.ai/artifact/QtJLperuhtXstswvFc8wou |
+| Omnisampler | Omnisampler (Pads + Keys; kept for now, Evan may retire it) | https://claude.ai/artifact/QtJLperuhtXstswvFc8wou |
+| OmniPads | Omni Pads (and Omni Pads FX) | same brief as Omnisampler |
+| OmniKeys | Omni Keys (and Omni Keys FX) | same brief as Omnisampler |
 | Omnidelay | Omnidelay | https://claude.ai/artifact/2eeYNEdXqZSBKQL5RbeGUD |
 | Omniverb | Omniverb | https://claude.ai/artifact/Hq36XTLqBnow4gmmNrLbGK |
 | Shatterbeat | Shatterbeat | https://claude.ai/artifact/C8sQeYRqoTh7FsxN6WLvtQ |
@@ -22,9 +24,15 @@ Read only the brief of the plug-in being worked on: its outline, "Next up" and t
 Update it and add a one-line Session log entry at the end of every session.
 
 ## Layout
-- ContourEQ, CaptureRack, Omnisampler share the root CMakeLists.txt and Shared/ (PluginLook.h).
+- ContourEQ, CaptureRack, Omnisampler, OmniPads, OmniKeys: each has its own CMakeLists.txt, Source/ (with its own copy of
+  PluginLook.h), Resources/ (icon), Tests/, tools/ (ship_ios.sh, build_mac.command) and its own GitHub build
+  (.github/workflows/<folder>.yml, runs only when that folder changes). There is no root build and no Shared/ folder any more.
+- Omnisampler, OmniPads and OmniKeys started as three copies of the same code (split 2026-11-30). Their Source/ folders differ only
+  in the OMNI_SECTION default. **When you change one of them, remind Evan that the other two have the same code and ask whether he
+  wants the change there too** (often yes for fixes to loaders, engine or sampling; he may say it's not needed). Same for
+  PluginLook.h, which all five have a copy of.
 - Omnidelay, Omniverb, Shatterbeat, Roomprint, Murmur, Chimera have their own CMakeLists.txt; Lockstep and DrumBridge are XcodeGen
-  (project.yml). They build on their own from their folder and are not in the root build or CI yet.
+  (project.yml). They build on their own from their folder; only Chimera has a GitHub build so far.
 - Dock launchers: ~/Documents/My Apps/<plug-in>. TestFlight: ~/Documents/Claude Workbench/scripts/testflight.
 - JUCE for the standalone folders is a symlink to ~/Documents/Claude Workbench/JUCE (not in git).
 
