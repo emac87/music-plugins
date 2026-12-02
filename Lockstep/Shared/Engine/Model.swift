@@ -153,20 +153,61 @@ public struct MelodyNote: Codable, Hashable {
     public var velocity: UInt8
 }
 
+/// The notes of one part (drum parts use `hits`, melody/bass parts use `notes`).
+public struct Lane: Codable, Equatable {
+    public var hits: [DrumHit] = []
+    public var notes: [MelodyNote] = []
+    public init(hits: [DrumHit] = [], notes: [MelodyNote] = []) { self.hits = hits; self.notes = notes }
+}
+
 public struct Pattern: Codable, Equatable {
     public var bars: Int = 2
+    /// Notes per part, keyed by Part.id.
+    public var lanes: [String: Lane] = [:]
+    /// Chord root (scale degree, 0-based) per bar, shown in the UI.
+    public var chordDegrees: [Int] = []
+    // Older saves (one fixed drums/melody/bass trio). Moved into `lanes` on load.
     public var drums: [DrumHit] = []
     public var melody: [MelodyNote] = []
     public var bass: [MelodyNote] = []
-    /// Chord root (scale degree, 0-based) per bar, shown in the UI.
-    public var chordDegrees: [Int] = []
     public var stepsPerBar: Int { 16 }
     public var totalSteps: Int { bars * 16 }
     public init() {}
+
+    public func hits(_ id: String) -> [DrumHit] { lanes[id]?.hits ?? [] }
+    public func notes(_ id: String) -> [MelodyNote] { lanes[id]?.notes ?? [] }
+}
+
+/// One part: what kind it is, where it sends MIDI, and its own feel.
+public struct Part: Codable, Equatable, Identifiable {
+    public var id: String
+    public var kind: Role
+    public var channel: Int             // 1…16
+    public var seed: UInt64
+    public var locked = false
+    public var length: Double = 0.5     // 0…1, 0.5 = as generated
+    public var velocity: Double = 0.5
+    public var octave: Int = 4          // melody/bass base octave
+    public var drumMap: [Int] = DrumMap.generalMIDI.notes
+    public var drumMapName: String = DrumMap.generalMIDI.name
+
+    public init(id: String = Part.newID(), kind: Role, channel: Int, seed: UInt64 = UInt64.random(in: 1...UInt64.max / 2), octave: Int = 4) {
+        self.id = id; self.kind = kind; self.channel = channel; self.seed = seed; self.octave = octave
+    }
+    /// Short id with no underscores (it goes into presence file names).
+    public static func newID() -> String { String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased() }
+
+    /// The MIDI note a drum voice plays with this part's map.
+    public func note(for v: DrumVoice) -> UInt8 {
+        let i = v.rawValue
+        return UInt8(max(0, min(127, i < drumMap.count ? drumMap[i] : Int(v.gmNote))))
+    }
 }
 
 /// Everything the user sets. Shared by the linked parts.
 public struct Settings: Codable, Equatable {
+    public static let maxParts = 8
+
     public var style: Style = .hipHop
     public var root: Int = 9            // A
     public var scale: Scale = .minor
@@ -176,21 +217,24 @@ public struct Settings: Codable, Equatable {
     public var swing: Double = 0.15     // 0…0.6 (applied at playback)
     public var variation: Double = 0.4  // how much bars differ from each other
     public var interplay: Double = 0.5  // 0 = melody locks to the kick, 1 = melody answers in the gaps
-    public var octave: Int = 4          // melody base octave (C4 = 60)
-    public var bassOctave: Int = 2      // bass base octave (C2 = 36)
+    /// The parts, in order. Empty only in older saves (filled from the fields below on load).
+    public var parts: [Part] = []
+    /// Groove seed used when there is no drum part (the melody still needs a kick to lock to).
     public var drumSeed: UInt64 = 1
+
+    // Older saves: the fixed drums/melody/bass trio. Read once to build `parts`.
+    public var octave: Int = 4
+    public var bassOctave: Int = 2
     public var melodySeed: UInt64 = 1
     public var bassSeed: UInt64 = 1
     public var lockDrums = false
     public var lockMelody = false
     public var lockBass = false
-    public var drumChannel: Int = 10    // 1…16
-    public var melodyChannel: Int = 1   // 1…16
-    public var bassChannel: Int = 2     // 1…16
-    /// Output note for each drum voice (indexed by DrumVoice.rawValue). Starts as General MIDI.
+    public var drumChannel: Int = 10
+    public var melodyChannel: Int = 1
+    public var bassChannel: Int = 2
     public var drumMap: [Int] = DrumMap.generalMIDI.notes
     public var drumMapName: String = DrumMap.generalMIDI.name
-    // Per-part feel (0…1, 0.5 = as generated).
     public var drumLength: Double = 0.5
     public var drumVelocity: Double = 0.5
     public var melodyLength: Double = 0.5
@@ -200,38 +244,81 @@ public struct Settings: Codable, Equatable {
 
     public init() {}
 
+    /// Older saves had exactly Drums, Melody and Bass. Their ids stay fixed so old patterns map over.
+    public mutating func migrateParts() {
+        guard parts.isEmpty else { return }
+        var d = Part(id: "drums", kind: .drums, channel: drumChannel, seed: drumSeed)
+        d.locked = lockDrums; d.length = drumLength; d.velocity = drumVelocity
+        d.drumMap = drumMap; d.drumMapName = drumMapName
+        var m = Part(id: "melody", kind: .melody, channel: melodyChannel, seed: melodySeed, octave: octave)
+        m.locked = lockMelody; m.length = melodyLength; m.velocity = melodyVelocity
+        var b = Part(id: "bass", kind: .bass, channel: bassChannel, seed: bassSeed, octave: bassOctave)
+        b.locked = lockBass; b.length = bassLength; b.velocity = bassVelocity
+        parts = [d, m, b]
+    }
+
+    /// 0 for the first part of its kind, 1 for the second, …
+    public func layer(of id: String) -> Int {
+        guard let p = part(id) else { return 0 }
+        return parts.filter { $0.kind == p.kind }.firstIndex(where: { $0.id == id }) ?? 0
+    }
+    public func part(_ id: String) -> Part? { parts.first { $0.id == id } }
+    public func index(of id: String) -> Int? { parts.firstIndex { $0.id == id } }
+    /// "Drums", "Melody 2", …
+    public func name(of id: String) -> String {
+        guard let p = part(id) else { return "?" }
+        let l = layer(of: id)
+        return l == 0 ? p.kind.title : "\(p.kind.title) \(l + 1)"
+    }
+    /// What an extra part of a kind does, for the UI.
+    public func blurb(of id: String) -> String {
+        guard let p = part(id) else { return "" }
+        let l = layer(of: id)
+        switch (p.kind, l) {
+        case (.drums, 0): return "Tap the grid to add or remove hits. Set which note each drum sends in Drum map."
+        case (.drums, _): return "Percussion layer: toms, shakers and extra hats in the gaps of the main drums."
+        case (.melody, 0): return "Orange columns = kicks. Tap to add or remove notes."
+        case (.melody, _): return "Counter-melody: answers in the gaps the first melody leaves."
+        case (.bass, 0): return "Bass follows the chords and locks to the kick."
+        case (.bass, _): return "Second bass: a different pattern on the same chords and kick."
+        }
+    }
+    public func mainPart(_ kind: Role) -> Part? { parts.first { $0.kind == kind } }
+
+    public mutating func edit(_ id: String, _ change: (inout Part) -> Void) {
+        guard let i = index(of: id) else { return }
+        change(&parts[i])
+        parts[i].channel = max(1, min(16, parts[i].channel))
+    }
+
+    /// A free MIDI channel for a new part (drums prefer 10).
+    public func freeChannel(for kind: Role) -> Int {
+        let used = Set(parts.map { $0.channel })
+        let order = kind == .drums ? [10, 11, 12, 13, 14, 15, 16] + Array(1...9) : Array(1...9) + Array(11...16) + [10]
+        return order.first { !used.contains($0) } ?? (kind == .drums ? 10 : 1)
+    }
+
+    /// Default octave for a new melody/bass part, given how many of that kind exist already.
+    public func defaultOctave(for kind: Role, layer: Int) -> Int {
+        let p = style.profile
+        switch kind {
+        case .drums: return 4
+        case .melody: return max(2, min(6, p.melodyOctave - (layer == 0 ? 0 : (layer % 2 == 1 ? 1 : -1))))
+        case .bass: return max(0, min(4, p.bassOctave + (layer == 0 ? 0 : 1)))
+        }
+    }
+
     /// Adopt the style's own key feel, swing and octaves.
     public mutating func applyStyleDefaults() {
         let p = style.profile
         scale = p.defaultScale
         swing = p.defaultSwing
-        octave = p.melodyOctave
-        bassOctave = p.bassOctave
-    }
-
-    public func length(_ r: Role) -> Double { r == .drums ? drumLength : r == .melody ? melodyLength : bassLength }
-    public func velocity(_ r: Role) -> Double { r == .drums ? drumVelocity : r == .melody ? melodyVelocity : bassVelocity }
-    public func channel(_ r: Role) -> Int { r == .drums ? drumChannel : r == .melody ? melodyChannel : bassChannel }
-    public func locked(_ r: Role) -> Bool { r == .drums ? lockDrums : r == .melody ? lockMelody : lockBass }
-    public mutating func setLocked(_ r: Role, _ v: Bool) {
-        switch r { case .drums: lockDrums = v; case .melody: lockMelody = v; case .bass: lockBass = v }
-    }
-    public mutating func setChannel(_ r: Role, _ v: Int) {
-        let c = max(1, min(16, v))
-        switch r { case .drums: drumChannel = c; case .melody: melodyChannel = c; case .bass: bassChannel = c }
-    }
-    /// The MIDI note a drum voice plays with the current map.
-    public func note(for v: DrumVoice) -> UInt8 {
-        let i = v.rawValue
-        return UInt8(max(0, min(127, i < drumMap.count ? drumMap[i] : Int(v.gmNote))))
-    }
-    public mutating func setLength(_ r: Role, _ v: Double) {
-        switch r { case .drums: drumLength = v; case .melody: melodyLength = v; case .bass: bassLength = v }
-    }
-    public mutating func setVelocity(_ r: Role, _ v: Double) {
-        switch r { case .drums: drumVelocity = v; case .melody: melodyVelocity = v; case .bass: bassVelocity = v }
+        for i in parts.indices where parts[i].kind != .drums {
+            parts[i].octave = defaultOctave(for: parts[i].kind, layer: layer(of: parts[i].id))
+        }
     }
 }
+
 
 /// A named drum map: one output note per DrumVoice (in DrumVoice order).
 public struct DrumMap: Codable, Equatable, Identifiable {
@@ -257,6 +344,18 @@ public struct SharedState: Codable, Equatable {
     public var pattern = Pattern()
     public var revision: Int = 0
     public init() {}
+
+    /// Brings an older save up to the parts list (no-op for new ones).
+    public mutating func migrate() {
+        guard settings.parts.isEmpty else { return }
+        settings.migrateParts()
+        if pattern.lanes.isEmpty {
+            pattern.lanes["drums"] = Lane(hits: pattern.drums)
+            pattern.lanes["melody"] = Lane(notes: pattern.melody)
+            pattern.lanes["bass"] = Lane(notes: pattern.bass)
+        }
+        pattern.drums = []; pattern.melody = []; pattern.bass = []
+    }
 }
 
 // MARK: - Forward-compatible decoding

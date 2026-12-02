@@ -21,7 +21,7 @@ struct ContainerView: View {
     var body: some View {
         VStack(spacing: 0) {
             LockstepView(engine: engine, transport: AnyView(PreviewTransport(player: player)))
-            Text("In AUM or Logic for iPad: load Lockstep as a MIDI effect up to three times (Drums, Melody, Bass) on the same Link, and route each to an instrument.")
+            Text("In AUM or Loopy Pro: load one Lockstep (Plays: All parts) and route each of its MIDI outputs, or each channel, to an instrument. Add parts with + Add part.")
                 .font(.caption2).foregroundColor(.secondary)
                 .padding(8).frame(maxWidth: .infinity).background(Color.black)
         }

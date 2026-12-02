@@ -54,7 +54,7 @@ public final class LinkHub {
 
     // MARK: Presence (which live instances sit on a slot, and what they play)
 
-    private var presence: [String: (slot: String, role: Role, time: Date)] = [:]
+    private var presence: [String: (slot: String, plays: String, time: Date)] = [:]
     private lazy var presenceFolder: URL? = {
         guard let f = folder?.deletingLastPathComponent().appendingPathComponent("Presence", isDirectory: true) else { return nil }
         try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
@@ -62,17 +62,18 @@ public final class LinkHub {
     }()
 
     /// Called every couple of seconds by each live instance.
-    public func heartbeat(slot: String, id: String, role: Role) {
-        lock.lock(); presence[id] = (slot, role, Date()); lock.unlock()
+    /// `plays` is "all" or a part id (no underscores).
+    public func heartbeat(slot: String, id: String, plays: String) {
+        lock.lock(); presence[id] = (slot, plays, Date()); lock.unlock()
         guard let f = presenceFolder else { return }
         let fm = FileManager.default
-        // One small file per instance; its name carries slot and role, its date is the heartbeat.
+        // One small file per instance; its name carries slot and what it plays, its date is the heartbeat.
         if let old = try? fm.contentsOfDirectory(atPath: f.path) {
             for name in old where name.hasSuffix("_\(id)") || name.contains("_\(id)_") {
-                if name != "\(slot)_\(role.rawValue)_\(id)" { try? fm.removeItem(at: f.appendingPathComponent(name)) }
+                if name != "\(slot)_\(plays)_\(id)" { try? fm.removeItem(at: f.appendingPathComponent(name)) }
             }
         }
-        let u = f.appendingPathComponent("\(slot)_\(role.rawValue)_\(id)")
+        let u = f.appendingPathComponent("\(slot)_\(plays)_\(id)")
         if fm.fileExists(atPath: u.path) {
             try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: u.path)
         } else {
@@ -86,17 +87,18 @@ public final class LinkHub {
         for n in names where n.hasSuffix("_\(id)") { try? FileManager.default.removeItem(at: f.appendingPathComponent(n)) }
     }
 
-    /// Roles of other instances seen on `slot` in the last few seconds.
-    public func liveRoles(slot: String, excluding id: String) -> [Role] {
+    /// What other instances seen on `slot` in the last few seconds play ("all" or part ids).
+    public func livePlays(slot: String, excluding id: String) -> [String] {
         let cutoff = Date().addingTimeInterval(-6)
-        var roles: [Role] = []
+        var roles: [String] = []
         lock.lock()
-        for (k, v) in presence where k != id && v.slot == slot && v.time > cutoff { roles.append(v.role) }
+        for (k, v) in presence where k != id && v.slot == slot && v.time > cutoff { roles.append(v.plays) }
         lock.unlock()
         guard let f = presenceFolder, let names = try? FileManager.default.contentsOfDirectory(atPath: f.path) else { return roles }
         for n in names {
             let parts = n.split(separator: "_", maxSplits: 2).map(String.init)
-            guard parts.count == 3, parts[0] == slot, parts[2] != id, let r = Role(rawValue: parts[1]) else { continue }
+            guard parts.count == 3, parts[0] == slot, parts[2] != id else { continue }
+            let r = parts[1]
             let u = f.appendingPathComponent(n)
             let date = (try? FileManager.default.attributesOfItem(atPath: u.path)[.modificationDate] as? Date) ?? .distantPast
             if date > cutoff { roles.append(r) }

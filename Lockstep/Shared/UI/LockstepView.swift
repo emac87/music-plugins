@@ -20,15 +20,20 @@ enum Theme {
 public struct LockstepView: View {
     @ObservedObject var engine: LockstepEngine
     var transport: AnyView? = nil
-    @State private var tab: Role? = nil
+    @State private var tab: String? = nil
 
     public init(engine: LockstepEngine, transport: AnyView? = nil) {
         self.engine = engine
         self.transport = transport
     }
 
-    /// The tab shown: the user's pick, else the part this instance plays.
-    private var shown: Role { tab ?? (engine.standalone ? .drums : engine.role) }
+    /// The part shown: the user's pick, else the part this instance plays, else the first.
+    private var shown: Part? {
+        let ps = engine.parts
+        if let t = tab, let p = ps.first(where: { $0.id == t }) { return p }
+        if !engine.playsAll, let p = ps.first(where: { $0.id == engine.plays }) { return p }
+        return ps.first
+    }
 
     public var body: some View {
         ScrollView(.vertical) {
@@ -38,7 +43,7 @@ public struct LockstepView: View {
                 knobs
                 actions
                 partTabs
-                partPanel
+                if let part = shown { partPanel(part) }
                 footer
             }
             .padding(14)
@@ -50,7 +55,7 @@ public struct LockstepView: View {
 
     private var s: Settings { engine.settings }
 
-    // MARK: Header: name, role, link
+    // MARK: Header: name, what this instance plays, link
 
     private var header: some View {
         HStack(spacing: 12) {
@@ -61,11 +66,19 @@ public struct LockstepView: View {
             Spacer()
             if let transport { transport }
             if !engine.standalone {
-                Picker("Plays", selection: $engine.role) {
-                    ForEach(Role.allCases) { Text($0.title).tag($0) }
+                Menu {
+                    Button("All parts (each on its own channel)") { engine.plays = LockstepEngine.allParts }
+                    Section("Just one part (for linked copies)") {
+                        ForEach(engine.parts) { p in
+                            Button("\(s.name(of: p.id))  ·  ch \(p.channel)") { engine.plays = p.id }
+                        }
+                    }
+                } label: {
+                    Label(engine.playsAll ? "Plays: All parts" : "Plays: \(s.name(of: engine.plays))", systemImage: "speaker.wave.2.fill")
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(Theme.panel))
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 230)
+                .fixedSize()
                 Menu {
                     ForEach(LinkHub.slots, id: \.self) { slot in
                         Button(slot == "Off" ? "Not linked" : "Link \(slot)") { engine.linkSlot = slot }
@@ -145,64 +158,72 @@ public struct LockstepView: View {
                 .buttonStyle(Pill(color: Theme.melody, filled: true))
             Button { engine.mutate() } label: { Label("Mutate", systemImage: "wand.and.stars") }
                 .buttonStyle(Pill(color: Theme.melody))
-            ForEach(Role.allCases) { r in
-                Toggle(isOn: Binding(get: { s.locked(r) }, set: { v in engine.update({ $0.setLocked(r, v) }, regenerate: false) })) {
-                    Label("Lock \(r.title.lowercased())", systemImage: s.locked(r) ? "lock.fill" : "lock.open")
-                }
-                .toggleStyle(PillToggle(color: Theme.color(r)))
-                .help("Lock \(r.title.lowercased()): Generate and Mutate leave it alone")
-            }
+            Text("Locked parts stay as they are.").font(.caption).foregroundColor(Theme.dim)
             Spacer(minLength: 0)
             ExportButton(engine: engine)
         }
     }
 
-    // MARK: Part tabs
+    // MARK: Part tabs (+ Add part)
 
     private var partTabs: some View {
-        HStack(spacing: 6) {
-            ForEach(Role.allCases) { r in
-                Button { tab = r } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(Theme.color(r)).frame(width: 7, height: 7)
-                        Text(r.title).font(.system(size: 13, weight: .bold))
-                        if !engine.standalone && engine.role == r {
-                            Image(systemName: "speaker.wave.2.fill").font(.system(size: 10)).foregroundColor(Theme.color(r))
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(engine.parts) { p in
+                    let c = Theme.color(p.kind)
+                    let on = shown?.id == p.id
+                    Button { tab = p.id } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(c).frame(width: 7, height: 7)
+                            Text(s.name(of: p.id)).font(.system(size: 13, weight: .bold))
+                            Text("ch \(p.channel)").font(.system(size: 10, weight: .semibold)).foregroundColor(Theme.dim)
+                            if p.locked { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundColor(c) }
+                            if !engine.playsAll && engine.plays == p.id {
+                                Image(systemName: "speaker.wave.2.fill").font(.system(size: 10)).foregroundColor(c)
+                            }
                         }
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(on ? c.opacity(0.22) : Theme.panel))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(on ? c.opacity(0.7) : .clear, lineWidth: 1))
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(shown == r ? Theme.color(r).opacity(0.22) : Theme.panel))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(shown == r ? Theme.color(r).opacity(0.7) : .clear, lineWidth: 1))
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                Menu {
+                    ForEach(Role.allCases) { k in
+                        Button(k.title) { if let id = engine.addPart(k) { tab = id } }
+                    }
+                } label: {
+                    Label("Add part", systemImage: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                }
+                .fixedSize()
+                .disabled(!engine.canAddPart)
+                .help(engine.canAddPart ? "Add a drums, melody or bass part on the next free MIDI channel" : "Up to \(Settings.maxParts) parts")
             }
-            Spacer(minLength: 0)
         }
     }
 
-    private var partPanel: some View {
-        let r = shown
+    private func partPanel(_ part: Part) -> some View {
+        let id = part.id
+        let c = Theme.color(part.kind)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 16) {
-                Knob(title: "Note length", value: s.length(r), color: Theme.color(r)) { v in
-                    engine.update({ $0.setLength(r, v) }, regenerate: false)
-                }
-                Knob(title: "Velocity", value: s.velocity(r), color: Theme.color(r)) { v in
-                    engine.update({ $0.setVelocity(r, v) }, regenerate: false)
-                }
-                if r != .drums {
+                Knob(title: "Note length", value: part.length, color: c) { v in engine.updatePart(id) { $0.length = v } }
+                Knob(title: "Velocity", value: part.velocity, color: c) { v in engine.updatePart(id) { $0.velocity = v } }
+                if part.kind != .drums {
                     VStack(spacing: 4) {
-                        Stepper(value: Binding(get: { r == .melody ? s.octave : s.bassOctave },
-                                               set: { o in engine.update { if r == .melody { $0.octave = o } else { $0.bassOctave = o } } }),
-                                in: r == .melody ? 2...6 : 0...4) {
-                            Text("Oct \(r == .melody ? s.octave : s.bassOctave)").font(.system(size: 12, weight: .semibold))
+                        Stepper(value: Binding(get: { part.octave }, set: { o in engine.updatePart(id, regenerate: true) { $0.octave = o } }),
+                                in: part.kind == .melody ? 2...6 : 0...4) {
+                            Text("Oct \(part.octave)").font(.system(size: 12, weight: .semibold))
                         }
                         .fixedSize()
-                        Text("\(r.title.uppercased()) OCTAVE").font(.system(size: 9, weight: .bold)).foregroundColor(Theme.dim)
+                        Text("OCTAVE").font(.system(size: 9, weight: .bold)).foregroundColor(Theme.dim)
                     }
                 }
                 VStack(spacing: 4) {
-                    Picker("Channel", selection: Binding(get: { s.channel(r) }, set: { engine.setChannel(r, $0) })) {
+                    Picker("Channel", selection: Binding(get: { part.channel }, set: { engine.setChannel(part: id, $0) })) {
                         ForEach(1...16, id: \.self) { Text("Ch \($0)").tag($0) }
                     }
                     .labelsHidden()
@@ -210,36 +231,39 @@ public struct LockstepView: View {
                     .fixedSize()
                     Text("MIDI CHANNEL").font(.system(size: 9, weight: .bold)).foregroundColor(Theme.dim)
                 }
+                Toggle(isOn: Binding(get: { part.locked }, set: { v in engine.updatePart(id) { $0.locked = v } })) {
+                    Label(part.locked ? "Locked" : "Lock", systemImage: part.locked ? "lock.fill" : "lock.open")
+                }
+                .toggleStyle(PillToggle(color: c))
+                .help("Locked: Generate and Mutate leave this part alone")
+                if engine.parts.count > 1 {
+                    Button(role: .destructive) { tab = nil; engine.removePart(id) } label: { Image(systemName: "trash") }
+                        .buttonStyle(Pill(color: .red))
+                        .help("Remove \(s.name(of: id))")
+                }
                 Spacer(minLength: 0)
-                Text(blurb(r)).font(.caption).foregroundColor(Theme.dim).multilineTextAlignment(.trailing)
+                Text(s.blurb(of: id)).font(.caption).foregroundColor(Theme.dim).multilineTextAlignment(.trailing)
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.panel))
-            if r == .drums { DrumMapPanel(engine: engine) }
-            switch r {
-            case .drums: DrumGridView(engine: engine)
-            case .melody: PianoRollView(engine: engine, part: .melody)
-            case .bass: PianoRollView(engine: engine, part: .bass)
+            if part.kind == .drums {
+                DrumMapPanel(engine: engine, partID: id)
+                DrumGridView(engine: engine, partID: id)
+            } else {
+                PianoRollView(engine: engine, partID: id)
             }
-        }
-    }
-
-    private func blurb(_ r: Role) -> String {
-        switch r {
-        case .drums: return "Tap the grid to add or remove hits. Set which note each drum sends in Drum map."
-        case .melody: return "Orange columns = kicks. Tap to add or remove notes."
-        case .bass: return "Bass follows the chords and locks to the kick."
         }
     }
 
     private var footer: some View {
-        HStack {
+        HStack(alignment: .top) {
             let chords = engine.pattern.chordDegrees.map { chordName($0) }.joined(separator: " → ")
             Text("Chords: \(chords)").font(.caption).foregroundColor(Theme.dim)
             Spacer()
             Text(engine.standalone ? "Preview"
-                 : "Drums ch \(s.drumChannel) · Melody ch \(s.melodyChannel) · Bass ch \(s.bassChannel) · \(Int(engine.hostTempo.rounded())) BPM")
-                .font(.caption).foregroundColor(Theme.dim)
+                 : engine.playsAll ? "All parts → MIDI out 1 (every channel) + one out per part · \(Int(engine.hostTempo.rounded())) BPM"
+                 : "\(s.name(of: engine.plays)) only, ch \(s.part(engine.plays)?.channel ?? 1) · \(Int(engine.hostTempo.rounded())) BPM")
+                .font(.caption).foregroundColor(Theme.dim).multilineTextAlignment(.trailing)
         }
     }
 
@@ -257,24 +281,28 @@ public struct LockstepView: View {
 
 struct DrumGridView: View {
     @ObservedObject var engine: LockstepEngine
+    let partID: String
     let rowH: CGFloat = 18
 
     var voices: [DrumVoice] {
-        var set = Set(engine.pattern.drums.map { $0.voice })
-        set.formUnion([.kick, engine.settings.style.profile.snareVoice, .closedHat])
+        var set = Set(engine.pattern.hits(partID).map { $0.voice })
+        if engine.settings.layer(of: partID) == 0 { set.formUnion([.kick, engine.settings.style.profile.snareVoice, .closedHat]) }
+        if set.isEmpty { set = [.shaker, .rim, .highTom] }
         return DrumVoice.allCases.filter { set.contains($0) }
     }
 
     var body: some View {
         let p = engine.pattern
         let rows = voices
-        GridFrame(title: "DRUMS", color: Theme.drums, active: engine.role == .drums || engine.standalone,
-                  rows: rows.map { "\($0.short) \(engine.settings.note(for: $0))" }, rowH: rowH, steps: p.totalSteps, clock: engine.clock) { stepW in
+        let hits = p.hits(partID)
+        let part = engine.settings.part(partID)
+        GridFrame(title: engine.settings.name(of: partID).uppercased(), color: Theme.drums, active: !engine.playsAll && engine.sends(partID),
+                  rows: rows.map { "\($0.short) \(part?.note(for: $0) ?? $0.gmNote)" }, rowH: rowH, steps: p.totalSteps, clock: engine.clock) { stepW in
             Canvas { ctx, size in
                 for (r, v) in rows.enumerated() {
-                    for h in p.drums where h.voice == v {
+                    for h in hits where h.voice == v {
                         let x = (CGFloat(h.step) + CGFloat(h.micro)) * stepW
-                        let w = h.micro > 0 || p.drums.contains(where: { $0.step == h.step && $0.voice == v && $0.micro > 0 }) ? stepW / 3 : stepW
+                        let w = h.micro > 0 || hits.contains(where: { $0.step == h.step && $0.voice == v && $0.micro > 0 }) ? stepW / 3 : stepW
                         let rect = CGRect(x: x + 1.5, y: CGFloat(r) * rowH + 2, width: max(3, w - 3), height: rowH - 4)
                         ctx.fill(Path(roundedRect: rect, cornerRadius: 3),
                                  with: .color(Theme.drums.opacity(0.35 + 0.65 * Double(h.velocity) / 127)))
@@ -285,7 +313,7 @@ struct DrumGridView: View {
             .gesture(SpatialTapGesture().onEnded { e in
                 let step = Int(e.location.x / stepW), r = Int(e.location.y / rowH)
                 guard step >= 0, step < p.totalSteps, r >= 0, r < rows.count else { return }
-                engine.toggleDrum(step: step, voice: rows[r])
+                engine.toggleDrum(part: partID, step: step, voice: rows[r])
             })
         }
     }
@@ -296,14 +324,14 @@ struct DrumGridView: View {
 
 struct PianoRollView: View {
     @ObservedObject var engine: LockstepEngine
-    let part: Role
+    let partID: String
     let rowH: CGFloat = 11
 
-    private var notes: [MelodyNote] { part == .bass ? engine.pattern.bass : engine.pattern.melody }
+    private var notes: [MelodyNote] { engine.pattern.notes(partID) }
 
     var range: [Int] {
         let s = engine.settings
-        let base = 12 * ((part == .bass ? s.bassOctave : s.octave) + 1) + s.root
+        let base = 12 * ((s.part(partID)?.octave ?? 4) + 1) + s.root
         let ps = notes.map { Int($0.pitch) }
         // Fit the roll to the notes (at least an octave and a half tall).
         var lo = (ps.min() ?? base) - 2
@@ -317,10 +345,10 @@ struct PianoRollView: View {
         let s = engine.settings
         let pitches = range
         let ns = notes
-        let color = Theme.color(part)
-        let kicks = Set(p.drums.filter { $0.voice == .kick }.map { $0.step })
+        let color = Theme.color(s.part(partID)?.kind ?? .melody)
+        let kicks = Set((s.mainPart(.drums).map { p.hits($0.id) } ?? []).filter { $0.voice == .kick }.map { $0.step })
         let labels = pitches.map { n -> String in [0, 7].contains(((n - s.root) % 12 + 12) % 12) ? noteNames[n % 12] + "\(n / 12 - 1)" : "" }
-        GridFrame(title: part.title.uppercased(), color: color, active: engine.role == part || engine.standalone,
+        GridFrame(title: s.name(of: partID).uppercased(), color: color, active: !engine.playsAll && engine.sends(partID),
                   rows: labels, rowH: rowH, steps: p.totalSteps, clock: engine.clock) { stepW in
             Canvas { ctx, size in
                 // Shade out-of-key rows and show where the kick lands (the lock).
@@ -342,7 +370,7 @@ struct PianoRollView: View {
             .gesture(SpatialTapGesture().onEnded { e in
                 let step = Int(e.location.x / stepW), r = Int(e.location.y / rowH)
                 guard step >= 0, step < p.totalSteps, r >= 0, r < pitches.count else { return }
-                engine.toggleNote(step: step, pitch: UInt8(pitches[r]), part: part)
+                engine.toggleNote(part: partID, step: step, pitch: UInt8(pitches[r]))
             })
         }
     }
@@ -365,7 +393,7 @@ struct GridFrame<Content: View>: View {
             HStack(spacing: 6) {
                 Circle().fill(color).frame(width: 7, height: 7)
                 Text(title).font(.system(size: 10, weight: .heavy)).tracking(1.5)
-                if active { Text("this instance plays this").font(.system(size: 9)).foregroundColor(color) }
+                if active { Text("this copy plays this").font(.system(size: 9)).foregroundColor(color) }
             }
             GeometryReader { geo in
                 let labelW: CGFloat = 64
@@ -479,7 +507,7 @@ struct ExportButton: View {
                 if let url = engine.exportMIDI(), let p = NSItemProvider(contentsOf: url) { return p }
                 return NSItemProvider()
             }
-            .help("Drag into your DAW's timeline to drop both parts as MIDI regions")
+            .help("Drag into your DAW's timeline to drop every part as MIDI regions")
         #else
         Group {
             if let url {
@@ -501,11 +529,12 @@ struct ExportButton: View {
 
 struct DrumMapPanel: View {
     @ObservedObject var engine: LockstepEngine
+    let partID: String
     @State private var open = false
     @State private var newName = ""
 
     var body: some View {
-        let s = engine.settings
+        let s = engine.settings.part(partID) ?? Part(id: partID, kind: .drums, channel: 10)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } } label: {
@@ -519,11 +548,11 @@ struct DrumMapPanel: View {
                 Spacer()
                 Menu {
                     Section("Built in") {
-                        ForEach(DrumMap.builtIn) { m in Button(m.name) { engine.applyDrumMap(m) } }
+                        ForEach(DrumMap.builtIn) { m in Button(m.name) { engine.applyDrumMap(part: partID, m) } }
                     }
                     if !engine.userDrumMaps.isEmpty {
                         Section("Yours") {
-                            ForEach(engine.userDrumMaps) { m in Button(m.name) { engine.applyDrumMap(m) } }
+                            ForEach(engine.userDrumMaps) { m in Button(m.name) { engine.applyDrumMap(part: partID, m) } }
                         }
                         Section("Delete") {
                             ForEach(engine.userDrumMaps) { m in Button("Delete \(m.name)", role: .destructive) { engine.deleteDrumMap(named: m.name) } }
@@ -537,7 +566,7 @@ struct DrumMapPanel: View {
                     ForEach(DrumVoice.allCases) { v in
                         let n = Int(s.note(for: v))
                         HStack(spacing: 6) {
-                            Button { engine.audition(v) } label: {
+                            Button { engine.audition(v, part: partID) } label: {
                                 Image(systemName: "speaker.wave.2.fill").font(.system(size: 11)).foregroundColor(Theme.drums)
                                     .frame(width: 24, height: 22)
                                     .background(RoundedRectangle(cornerRadius: 6).fill(Theme.drums.opacity(0.15)))
@@ -545,7 +574,7 @@ struct DrumMapPanel: View {
                             .buttonStyle(.plain)
                             .help("Hear \(v.short)")
                             Text(name(v)).font(.system(size: 12, weight: .semibold)).frame(width: 70, alignment: .leading)
-                            Stepper(value: Binding(get: { n }, set: { engine.setDrumNote(v, $0) }), in: 0...127) {
+                            Stepper(value: Binding(get: { n }, set: { engine.setDrumNote(part: partID, v, $0) }), in: 0...127) {
                                 Text("\(n)  \(drumNoteName(n))").font(.system(size: 12, design: .monospaced))
                                     .frame(width: 64, alignment: .leading)
                             }
@@ -559,7 +588,7 @@ struct DrumMapPanel: View {
                     TextField("Name this map", text: $newName)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 220)
-                    Button("Save map") { engine.saveDrumMap(named: newName); newName = "" }
+                    Button("Save map") { engine.saveDrumMap(named: newName, from: partID); newName = "" }
                         .buttonStyle(Pill(color: Theme.drums))
                         .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                     Text("Tap ▶ to hear a drum; use − / + to change the note it sends.")

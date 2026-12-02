@@ -2,8 +2,9 @@ import AudioToolbox
 import AVFoundation
 import CoreAudioKit
 
-/// AUv3 MIDI processor ('aumi'). Each instance plays one part (Drums or Melody) of the shared
-/// pattern, locked to the host's beat position, and passes incoming MIDI straight through.
+/// AUv3 MIDI processor ('aumi'). An instance plays every part (each on its own channel, and on its
+/// own MIDI output for hosts like AUM / Loopy Pro) or one part of a linked set, locked to the host's
+/// beat position, and passes incoming MIDI straight through.
 public final class LockstepAudioUnit: AUAudioUnit {
     public let engine: LockstepEngine
 
@@ -32,6 +33,11 @@ public final class LockstepAudioUnit: AUAudioUnit {
         _inputBusses = AUAudioUnitBusArray(audioUnit: self, busType: .input, busses: [])
         parameterTree = AUParameterTree.createTree(withChildren: [])
         maximumFramesToRender = 4096
+        engine.onPartsChanged = { [weak self] in
+            guard let self else { return }
+            self.willChangeValue(forKey: "midiOutputNames")
+            self.didChangeValue(forKey: "midiOutputNames")
+        }
     }
 
     deinit {
@@ -41,7 +47,13 @@ public final class LockstepAudioUnit: AUAudioUnit {
 
     public override var outputBusses: AUAudioUnitBusArray { _outputBusses }
     public override var inputBusses: AUAudioUnitBusArray { _inputBusses }
-    public override var midiOutputNames: [String] { ["Lockstep Out"] }
+    /// Output 1 carries every part; outputs 2… carry one part each (fixed count, names follow the parts).
+    public override var midiOutputNames: [String] {
+        let s = engine.settings
+        return ["All parts"] + (0..<Settings.maxParts).map { i in
+            i < s.parts.count ? "\(i + 1) \(s.name(of: s.parts[i].id))" : "\(i + 1) (empty)"
+        }
+    }
     public override var supportsUserPresets: Bool { false }
     public override var canProcessInPlace: Bool { true }
 
@@ -132,9 +144,11 @@ public final class LockstepAudioUnit: AUAudioUnit {
             }
 
             kernel.process(beat: beat, tempo: tempo, sampleRate: self.sampleRate,
-                           frames: Int(frameCount), playing: playing && haveBeat) { off, st, d1, d2 in
+                           frames: Int(frameCount), playing: playing && haveBeat) { off, st, d1, d2, port in
                 scratch[0] = st; scratch[1] = d1; scratch[2] = d2
-                _ = out(start + AUEventSampleTime(off), 0, 3, scratch)
+                let t = start + AUEventSampleTime(off)
+                _ = out(t, 0, 3, scratch)
+                if port > 0 && Int(port) <= Settings.maxParts { _ = out(t, port, 3, scratch) }
             }
             return noErr
         }

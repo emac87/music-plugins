@@ -26,44 +26,72 @@ public enum Generator {
 
     // MARK: Public entry points
 
-    /// Builds a full pattern, honouring the drum/melody locks against `previous`.
+    /// Builds a full pattern, honouring each part's lock against `previous`.
+    /// The first part of each kind plays the main role; extra parts complement it.
     public static func generate(_ s: Settings, previous: Pattern?) -> Pattern {
         let prof = s.style.profile
         var p = Pattern()
         p.bars = s.bars
+        let same = previous != nil && previous!.bars == s.bars
+        func kept(_ part: Part) -> Lane? {
+            guard part.locked, same, let l = previous!.lanes[part.id] else { return nil }
+            return l
+        }
+        let mainDrums = s.mainPart(.drums), mainMel = s.mainPart(.melody)
 
-        var progRNG = SeededRNG(seed: s.melodySeed &* 31 &+ 7)
+        var progRNG = SeededRNG(seed: (mainMel?.seed ?? s.melodySeed) &* 31 &+ 7)
         let prog = prof.progressions[progRNG.int(0...(prof.progressions.count - 1))]
         p.chordDegrees = (0..<s.bars).map { prog[$0 % prog.count] }
+        if let m = mainMel, kept(m) != nil, let prev = previous, prev.chordDegrees.count == s.bars { p.chordDegrees = prev.chordDegrees }
 
-        let keepDrums = s.lockDrums && previous != nil && previous!.bars == s.bars
-        let keepMelody = s.lockMelody && previous != nil && previous!.bars == s.bars
-        let keepBass = s.lockBass && previous != nil && previous!.bars == s.bars && !(previous!.bass.isEmpty)
-
-        if keepDrums {
-            p.drums = previous!.drums
+        // 1) The groove every part locks to: the main drum part (or a silent one if there is none).
+        let groove: [DrumHit]
+        if let d = mainDrums, let k = kept(d) {
+            groove = k.hits
         } else {
-            var rng = SeededRNG(seed: s.drumSeed)
-            var hintSteps = Set<Int>()
-            if keepMelody { hintSteps.formUnion(previous!.melody.map { $0.step }) }
-            if keepBass { hintSteps.formUnion(previous!.bass.map { $0.step }) }
-            let hint: Set<Int>? = hintSteps.isEmpty ? nil : hintSteps
-            p.drums = drums(s, prof, &rng, melodyHint: hint)
+            var rng = SeededRNG(seed: mainDrums?.seed ?? s.drumSeed)
+            var hint = Set<Int>()
+            for part in s.parts where part.kind != .drums { if let k = kept(part) { hint.formUnion(k.notes.map { $0.step }) } }
+            groove = drums(s, prof, &rng, melodyHint: hint.isEmpty ? nil : hint)
+        }
+        if let d = mainDrums { p.lanes[d.id] = Lane(hits: groove) }
+
+        // 2) Extra drum parts: percussion layers in the gaps.
+        for part in s.parts where part.kind == .drums && part.id != mainDrums?.id {
+            if let k = kept(part) { p.lanes[part.id] = k; continue }
+            var rng = SeededRNG(seed: part.seed)
+            p.lanes[part.id] = Lane(hits: percLayer(s, prof, &rng, main: groove, layer: s.layer(of: part.id)))
         }
 
-        if keepMelody {
-            p.melody = previous!.melody
-            p.chordDegrees = previous!.chordDegrees
-        } else {
-            var rng = SeededRNG(seed: s.melodySeed)
-            p.melody = melody(s, prof, &rng, drums: p.drums, chords: p.chordDegrees)
+        // 3) Melodies: the first fits the drums, each extra one answers the ones before it.
+        var earlier: [MelodyNote] = []
+        var mainMelody: [MelodyNote] = []
+        for part in s.parts where part.kind == .melody {
+            let layer = s.layer(of: part.id)
+            let notes: [MelodyNote]
+            if let k = kept(part) {
+                notes = k.notes
+            } else {
+                var ps = s; ps.octave = part.octave
+                var rng = SeededRNG(seed: part.seed)
+                notes = layer == 0
+                    ? melody(ps, prof, &rng, drums: groove, chords: p.chordDegrees)
+                    : counterMelody(ps, prof, &rng, drums: groove, chords: p.chordDegrees, others: earlier, layer: layer)
+            }
+            if layer == 0 { mainMelody = notes }
+            earlier += notes
+            p.lanes[part.id] = Lane(notes: notes)
         }
 
-        if keepBass {
-            p.bass = previous!.bass
-        } else {
-            var rng = SeededRNG(seed: s.bassSeed)
-            p.bass = bass(s, prof, &rng, drums: p.drums, chords: p.chordDegrees, melody: p.melody)
+        // 4) Bass parts: locked to the kick and the chords; extras use a different pattern.
+        for part in s.parts where part.kind == .bass {
+            if let k = kept(part) { p.lanes[part.id] = k; continue }
+            let layer = s.layer(of: part.id)
+            var ps = s; ps.bassOctave = part.octave
+            var pr = prof
+            if layer > 0 { pr.bassMode = altBassMode(prof.bassMode, layer: layer) }
+            var rng = SeededRNG(seed: part.seed)
+            p.lanes[part.id] = Lane(notes: bass(ps, pr, &rng, drums: groove, chords: p.chordDegrees, melody: mainMelody))
         }
         return p
     }
@@ -71,43 +99,91 @@ public enum Generator {
     /// Keeps most of `old` and swaps in a share of a fresh take (unlocked parts only).
     public static func mutate(_ old: Pattern, settings s: Settings, amount: Double = 0.3) -> Pattern {
         var fresh = generate(s, previous: old)
-        var rng = SeededRNG(seed: s.drumSeed ^ s.melodySeed ^ 0xA5A5)
-        if !s.lockDrums {
-            // Per bar-step-voice: keep old with probability 1-amount.
-            var merged: [DrumHit] = []
-            let oldKeys = Dictionary(grouping: old.drums, by: { $0.step * 16 + $0.voice.rawValue })
-            let newKeys = Dictionary(grouping: fresh.drums, by: { $0.step * 16 + $0.voice.rawValue })
-            for key in Set(oldKeys.keys).union(newKeys.keys) {
-                // Never drop the downbeat kick or the backbeat.
-                let pick: [DrumHit]?
-                if rng.chance(amount) { pick = newKeys[key] } else { pick = oldKeys[key] }
-                if let pick { merged += pick }
-            }
-            fresh.drums = merged.sorted { ($0.step, $0.micro) < ($1.step, $1.micro) }
-            if !s.lockMelody {
-                // Re-fit the melody to the merged drums, then blend with the old melody.
-                var mrng = SeededRNG(seed: s.melodySeed)
-                fresh.melody = melody(s, s.style.profile, &mrng, drums: fresh.drums, chords: fresh.chordDegrees)
-            }
-        }
-        if !s.lockMelody {
-            let oldByStep = Dictionary(old.melody.map { ($0.step, $0) }, uniquingKeysWith: { a, _ in a })
-            var out: [MelodyNote] = []
-            for n in fresh.melody {
-                if let o = oldByStep[n.step], !rng.chance(amount) { out.append(MelodyNote(step: n.step, length: n.length, pitch: o.pitch, velocity: o.velocity)) }
-                else { out.append(n) }
-            }
-            fresh.melody = out
-        }
-        if !s.lockBass {
-            // Bass re-fits to whatever the drums became; keep a share of the old notes' pitches.
-            let oldByStep = Dictionary(old.bass.map { ($0.step, $0) }, uniquingKeysWith: { a, _ in a })
-            fresh.bass = fresh.bass.map { n in
-                if let o = oldByStep[n.step], !rng.chance(amount) { return MelodyNote(step: n.step, length: n.length, pitch: o.pitch, velocity: o.velocity) }
-                return n
+        var rng = SeededRNG(seed: s.parts.reduce(s.drumSeed) { $0 ^ $1.seed } ^ 0xA5A5)
+        for part in s.parts where !part.locked {
+            switch part.kind {
+            case .drums:
+                // Per step-voice: keep old with probability 1-amount.
+                var merged: [DrumHit] = []
+                let oldKeys = Dictionary(grouping: old.hits(part.id), by: { $0.step * 16 + $0.voice.rawValue })
+                let newKeys = Dictionary(grouping: fresh.hits(part.id), by: { $0.step * 16 + $0.voice.rawValue })
+                for key in Set(oldKeys.keys).union(newKeys.keys).sorted() {
+                    if let pick = rng.chance(amount) ? newKeys[key] : oldKeys[key] { merged += pick }
+                }
+                fresh.lanes[part.id] = Lane(hits: merged.sorted { ($0.step, $0.micro) < ($1.step, $1.micro) })
+            case .melody, .bass:
+                let oldByStep = Dictionary(old.notes(part.id).map { ($0.step, $0) }, uniquingKeysWith: { a, _ in a })
+                let blended = fresh.notes(part.id).map { n -> MelodyNote in
+                    if let o = oldByStep[n.step], !rng.chance(amount) { return MelodyNote(step: n.step, length: n.length, pitch: o.pitch, velocity: o.velocity) }
+                    return n
+                }
+                fresh.lanes[part.id] = Lane(notes: blended)
             }
         }
         return fresh
+    }
+
+    // MARK: Extra parts
+
+    /// A second (third …) melody: fewer notes, placed in the gaps of the drums and the earlier melodies.
+    static func counterMelody(_ s: Settings, _ prof: StyleProfile, _ rng: inout SeededRNG, drums: [DrumHit], chords: [Int],
+                              others: [MelodyNote], layer: Int) -> [MelodyNote] {
+        var cs = s
+        cs.interplay = max(0.8, s.interplay)
+        cs.density = s.density * (layer == 1 ? 0.7 : 0.55)
+        // The other melodies' onsets count as loud hits, so this line answers them instead of doubling.
+        var busy = drums
+        for n in others { busy.append(DrumHit(step: n.step, voice: .clap, velocity: 100)) }
+        return melody(cs, prof, &rng, drums: busy, chords: chords)
+    }
+
+    /// An extra drum part: a pulse voice plus accents that stay out of the kick/snare's way.
+    static func percLayer(_ s: Settings, _ prof: StyleProfile, _ rng: inout SeededRNG, main: [DrumHit], layer: Int) -> [DrumHit] {
+        let total = s.bars * 16, dens = s.density, cx = s.complexity
+        let core = Set(main.filter { $0.micro == 0 && [.kick, .snare, .clap].contains($0.voice) }.map { $0.step })
+        let sets: [[DrumVoice]] = [[.shaker, .rim, .highTom, .midTom], [.ride, .lowTom, .midTom, .clap], [.closedHat, .openHat, .rim, .highTom]]
+        let vs = sets[(max(1, layer) - 1) % sets.count]
+        var hits: [DrumHit] = []
+        func add(_ st: Int, _ v: DrumVoice, _ vel: UInt8) {
+            guard st >= 0, st < total, !hits.contains(where: { $0.step == st && $0.voice == v }) else { return }
+            hits.append(DrumHit(step: st, voice: v, velocity: vel))
+        }
+        // Pulse: 8ths, or 16ths when dense.
+        let every = dens > 0.6 ? 1 : 2
+        for st in 0..<total where (st % 16) % every == 0 {
+            let i = st % 16
+            if rng.chance(0.5 + 0.45 * dens) { add(st, vs[0], vel((i % 4 == 0 ? 78 : 54) + rng.unit() * 14)) }
+        }
+        // A one-bar accent figure in the gaps, repeated with a little variation.
+        var figure: [(Int, DrumVoice)] = []
+        for i in 0..<16 where !core.contains(i) && i % 4 != 0 {
+            if rng.chance(0.12 + 0.3 * cx + 0.1 * dens) { figure.append((i, vs[rng.int(1...(vs.count - 1))])) }
+        }
+        if figure.isEmpty { figure = [(rng.chance(0.5) ? 6 : 14, vs[1])] }
+        for bar in 0..<s.bars {
+            for (i, v) in figure {
+                let st = bar * 16 + i
+                if core.contains(st) || (bar > 0 && rng.chance(s.variation * 0.4)) { continue }
+                add(st, v, vel(72 + rng.unit() * 30))
+            }
+            if bar == s.bars - 1 && rng.chance(0.25 + 0.45 * cx) {
+                for (k, v) in [DrumVoice.highTom, .midTom, .lowTom].enumerated() { add(bar * 16 + 13 + k, v, vel(82 + Double(k) * 10)) }
+            }
+        }
+        return hits.sorted { ($0.step, $0.micro) < ($1.step, $1.micro) }
+    }
+
+    /// A different bass pattern for an extra bass part.
+    static func altBassMode(_ m: BassMode, layer: Int) -> BassMode {
+        let alts: [BassMode]
+        switch m {
+        case .root, .sub808, .syncopated: alts = [.sustained, .octaves]
+        case .chug, .walking: alts = [.sustained, .root]
+        case .pulse16, .offbeat: alts = [.sustained, .root]
+        case .octaves: alts = [.root, .sustained]
+        case .sustained: alts = [.syncopated, .octaves]
+        }
+        return alts[(max(1, layer) - 1) % alts.count]
     }
 
     // MARK: Drums

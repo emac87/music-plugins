@@ -4,7 +4,8 @@ import os
 /// Plays compiled events against the host's beat clock. Render-thread safe: no allocation,
 /// buffers are swapped under a try-lock.
 public final class PlaybackKernel {
-    public typealias Out = (_ frameOffset: Int, _ status: UInt8, _ d1: UInt8, _ d2: UInt8) -> Void
+    /// `port`: 0 = only the main output; n > 0 = the part's own output (send it on both).
+    public typealias Out = (_ frameOffset: Int, _ status: UInt8, _ d1: UInt8, _ d2: UInt8, _ port: UInt8) -> Void
 
     private static let capacity = 16_384
     private var bufs: [UnsafeMutablePointer<TimedEvent>]
@@ -15,6 +16,7 @@ public final class PlaybackKernel {
     private var lock = os_unfair_lock()
 
     private let active = UnsafeMutablePointer<Bool>.allocate(capacity: 16 * 128)
+    private let activePort = UnsafeMutablePointer<UInt8>.allocate(capacity: 16 * 128)
     private var lastEnd: Double = -1
     private var wasPlaying = false
     private var flushRequested = false
@@ -22,6 +24,7 @@ public final class PlaybackKernel {
     private var auditionStatus: Int = -1, auditionNote: UInt8 = 0, auditionVel: UInt8 = 0
     private var heldStatus: Int = -1, heldNote: UInt8 = 0
     private var heldFrames = 0
+    private var auditionPort: UInt8 = 0, auditionNextPort: UInt8 = 0
 
     /// Last rendered position in the loop (beats), for the UI playhead. -1 when stopped.
     public private(set) var playheadBeat: Double = -1
@@ -30,11 +33,13 @@ public final class PlaybackKernel {
     public init() {
         bufs = [.allocate(capacity: Self.capacity), .allocate(capacity: Self.capacity)]
         active.initialize(repeating: false, count: 16 * 128)
+        activePort.initialize(repeating: 0, count: 16 * 128)
     }
 
     deinit {
         bufs.forEach { $0.deallocate() }
         active.deallocate()
+        activePort.deallocate()
     }
 
     /// Main thread: hand over a new event list.
@@ -50,8 +55,8 @@ public final class PlaybackKernel {
     }
 
     /// Main thread: play one note now (note-on; the kernel sends the note-off ~0.3 s later).
-    public func audition(status: UInt8, note: UInt8, velocity: UInt8) {
-        auditionNote = note; auditionVel = velocity
+    public func audition(status: UInt8, note: UInt8, velocity: UInt8, port: UInt8 = 0) {
+        auditionNote = note; auditionVel = velocity; auditionNextPort = port
         auditionStatus = Int(status)          // written last: the render thread checks this
     }
 
@@ -61,7 +66,7 @@ public final class PlaybackKernel {
     private func allOff(_ out: Out) {
         for ch in 0..<16 {
             for n in 0..<128 where active[ch * 128 + n] {
-                out(0, 0x80 | UInt8(ch), UInt8(n), 0)
+                out(0, 0x80 | UInt8(ch), UInt8(n), 0, activePort[ch * 128 + n])
                 active[ch * 128 + n] = false
             }
         }
@@ -76,12 +81,13 @@ public final class PlaybackKernel {
         if flushRequested { allOff(out); flushRequested = false }
         if heldStatus >= 0 {
             heldFrames -= frames
-            if heldFrames <= 0 { out(0, UInt8(0x80 | (heldStatus & 0x0F)), heldNote, 0); heldStatus = -1 }
+            if heldFrames <= 0 { out(0, UInt8(0x80 | (heldStatus & 0x0F)), heldNote, 0, auditionPort); heldStatus = -1 }
         }
         if auditionStatus >= 0 {
             let st = auditionStatus; auditionStatus = -1
-            if heldStatus >= 0 { out(0, UInt8(0x80 | (heldStatus & 0x0F)), heldNote, 0) }
-            out(0, UInt8(st), auditionNote, auditionVel)
+            if heldStatus >= 0 { out(0, UInt8(0x80 | (heldStatus & 0x0F)), heldNote, 0, auditionPort) }
+            auditionPort = auditionNextPort
+            out(0, UInt8(st), auditionNote, auditionVel, auditionPort)
             heldStatus = st; heldNote = auditionNote
             heldFrames = Int(max(1000, sampleRate) * 0.3)
         }
@@ -113,11 +119,11 @@ public final class PlaybackKernel {
                 let off = Int(((e.beat - from) / bpf + frameBase).rounded(.down))
                 let ch = Int(e.status & 0x0F), key = ch * 128 + Int(e.data1)
                 if e.status & 0xF0 == 0x90 {
-                    if active[key] { out(max(0, off), 0x80 | UInt8(ch), e.data1, 0) }
-                    out(max(0, min(frames - 1, off)), e.status, e.data1, e.data2)
-                    active[key] = true
+                    if active[key] { out(max(0, min(frames - 1, off)), 0x80 | UInt8(ch), e.data1, 0, activePort[key]) }
+                    out(max(0, min(frames - 1, off)), e.status, e.data1, e.data2, e.port)
+                    active[key] = true; activePort[key] = e.port
                 } else if active[key] {
-                    out(max(0, min(frames - 1, off)), e.status, e.data1, 0)
+                    out(max(0, min(frames - 1, off)), e.status, e.data1, 0, activePort[key])
                     active[key] = false
                 }
             }

@@ -8,6 +8,12 @@ struct LockstepApp: App {
         WindowGroup("Lockstep") {
             ContainerView(engine: engine)
                 .frame(minWidth: 900, minHeight: 640)
+                .onAppear {
+                    // Test hook: `open Lockstep.app --args -demoParts` starts with extra parts.
+                    if CommandLine.arguments.contains("-demoParts") && engine.parts.count == 3 {
+                        engine.addPart(.melody); engine.addPart(.drums); engine.addPart(.bass)
+                    }
+                }
         }
     }
 }
@@ -24,7 +30,7 @@ struct ContainerView: View {
     var body: some View {
         VStack(spacing: 0) {
             LockstepView(engine: engine, transport: AnyView(PreviewTransport(player: player)))
-            Text("In Logic: add Lockstep to the MIDI FX slot of your drum track (Plays: Drums), a synth track (Plays: Melody) and a bass track (Plays: Bass), all on Link A. They share one groove.")
+            Text("One Lockstep can drive several plug-ins: leave Plays on All parts and route each part by its MIDI channel or its own MIDI output (AUM, Loopy Pro). In Logic, use one Lockstep per track (Plays: one part), all on Link A.")
                 .font(.caption).foregroundColor(.secondary)
                 .padding(8).frame(maxWidth: .infinity).background(Color.black)
         }

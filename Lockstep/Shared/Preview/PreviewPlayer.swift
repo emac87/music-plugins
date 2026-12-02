@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// Plays both parts inside the container app (no DAW needed) using Apple's built-in sampler.
+/// Plays every part inside the container app (no DAW needed) using Apple's built-in sampler.
 /// On the Mac it loads the General MIDI sound set; on iOS the sampler's default tone is used.
 public final class PreviewPlayer: ObservableObject {
     @Published public var playing = false
@@ -67,7 +67,7 @@ public final class PreviewPlayer: ObservableObject {
         timer?.cancel(); timer = nil
         playing = false
         queue.async { [self] in
-            engine.kernel.process(beat: 0, tempo: tempo, sampleRate: 1000, frames: 1, playing: false) { [self] _, st, d1, d2 in self.send(st, d1, d2) }
+            engine.kernel.process(beat: 0, tempo: tempo, sampleRate: 1000, frames: 1, playing: false) { [self] _, st, d1, d2, _ in self.send(st, d1, d2) }
         }
     }
 
@@ -77,7 +77,7 @@ public final class PreviewPlayer: ObservableObject {
         last = now
         let frames = max(1, Int(ms.rounded()))
         let t = tempo
-        engine.kernel.process(beat: beat, tempo: t, sampleRate: 1000, frames: frames, playing: true) { [self] _, st, d1, d2 in
+        engine.kernel.process(beat: beat, tempo: t, sampleRate: 1000, frames: frames, playing: true) { [self] _, st, d1, d2, _ in
             self.send(st, d1, d2)
         }
         beat += Double(frames) / 1000 * t / 60
@@ -85,11 +85,14 @@ public final class PreviewPlayer: ObservableObject {
 
     private func send(_ st: UInt8, _ d1: UInt8, _ d2: UInt8) {
         let ch = Int(st & 0x0F)
-        let set = engine.settings
+        // Pick the preview sound by the kind of part on this channel.
+        let kind = engine.settings.parts.first(where: { $0.channel - 1 == ch })?.kind ?? .melody
         let target: AVAudioUnitSampler, outCh: UInt8
-        if ch == set.drumChannel - 1 { target = drums; outCh = 9 }
-        else if ch == set.bassChannel - 1 { target = bassSampler; outCh = 1 }
-        else { target = lead; outCh = 0 }
+        switch kind {
+        case .drums: target = drums; outCh = 9
+        case .bass: target = bassSampler; outCh = 1
+        case .melody: target = lead; outCh = 0
+        }
         if st & 0xF0 == 0x90 { target.startNote(d1, withVelocity: d2, onChannel: outCh) }
         else { target.stopNote(d1, onChannel: outCh) }
     }
