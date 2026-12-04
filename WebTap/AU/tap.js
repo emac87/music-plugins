@@ -185,16 +185,22 @@
     // pause the player for a moment; anything paused by that (not by a touch) is started again.
     window.__webtapWindowMoved = function () {
       movedAt = Date.now();
-      if (lastPause && movedAt - lastPause.t < 2500) restart(lastPause.el);
+      // A pause that landed just before this call was caused by the move, even if the page was touched a moment ago
+      // (picking a video and then closing the window is a touch followed by a move).
+      if (lastPause && movedAt - lastPause.t < (lastPause.touched ? 1000 : 2500)) restart(lastPause.el);
       try { if (window.__webtapResumeAudio) window.__webtapResumeAudio(); } catch (x) {}
     };
     document.addEventListener('pause', function (e) {
       var el = e.target;
       var reallyHidden = false;
       try { reallyHidden = !!(realHidden && realHidden.get.call(document)); } catch (x) {}
-      if (!el || el.ended || Date.now() - lastGesture < 1500) return;
-      lastPause = { el: el, t: Date.now() };
-      if (!reallyHidden && Date.now() - movedAt > 2500) return;
+      if (!el || el.ended) return;
+      var touched = Date.now() - lastGesture < 1500;
+      var moving = Date.now() - movedAt < 2500;
+      lastPause = { el: el, t: Date.now(), touched: touched };
+      // A touch means the user paused it, unless the window has just moved and the touch came before the move.
+      if (touched && !(moving && lastGesture < movedAt)) return;
+      if (!reallyHidden && !moving) return;
       var now = Date.now();
       if (now - retryWindow > 10000) { retryWindow = now; retries = 0; }
       if (++retries > 5) return;
