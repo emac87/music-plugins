@@ -20,6 +20,7 @@ push at the end. Every plug-in is its own independent project: nothing is shared
 | DoubleTake | DoubleTake (idea only, guitar double-tracker) | https://claude.ai/artifact/V35NiHbLsSp1chtopEVCj3 |
 | Murmur | Murmur (audio to MIDI, AU/VST3 + iPhone/iPad AUv3) | https://claude.ai/artifact/JRkafXbYLSbCXH6KMDEexF |
 | Omnimaster | Omnimaster (mastering assistant like Logic's, records its output; Mac AU/VST3) | https://claude.ai/artifact/Dq3M4XiuhYfWyCvKXAhfGZ |
+| LightfoldLink | Lightfold Link (VST3 + AU; sends a track's sound, MIDI and tempo to the Lightfold projection mapping app) | https://claude.ai/artifact/HWYGiDVG1mmmY7pTHTDXxD (Lightfold's brief) |
 
 Read only the brief of the plug-in being worked on: its outline, "Next up" and the newest Session log rows.
 Update it and add a one-line Session log entry at the end of every session.
@@ -34,6 +35,8 @@ Update it and add a one-line Session log entry at the end of every session.
   PluginLook.h, which all five have a copy of.
 - Omnidelay, Omniverb, Shatterbeat, Roomprint, Murmur, Chimera, Omnimaster have their own CMakeLists.txt; Lockstep and DrumBridge are XcodeGen
   (project.yml). They build on their own from their folder; only Chimera has a GitHub build so far.
+- LightfoldLink has its own CMakeLists.txt, tools/build_mac.command and GitHub build (lightfoldlink.yml). It belongs to the Lightfold project
+  (~/Documents/Lightfold, not in this repo); the iPhone/iPad AUv3 of the same name is built there.
 - Dock launchers: ~/Documents/My Apps/<plug-in>. TestFlight: ~/Documents/Claude Workbench/scripts/testflight.
 - JUCE for the standalone folders is a symlink to ~/Documents/Claude Workbench/JUCE (not in git).
 
