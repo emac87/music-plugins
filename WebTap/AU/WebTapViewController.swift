@@ -120,7 +120,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         guard isViewLoaded, !attached, webHolder.window != nil, let core = audioUnit?.core else { return }
         attached = true
         let web = core.ensureWebView()
-        web.removeFromSuperview()
+        web.autoresizingMask = []
         web.translatesAutoresizingMaskIntoConstraints = false
         webHolder.addSubview(web)
         NSLayoutConstraint.activate([

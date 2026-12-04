@@ -177,15 +177,28 @@
     });
     window.addEventListener('blur', function (e) { if (e.target === window || e.target === document) swallow(e); }, true);
     var retries = 0, retryWindow = 0;
+    var movedAt = 0, lastPause = null;
+    function restart(el) {
+      try { if (el.paused && !el.ended) { var r = nativePlay.call(el); if (r && r.catch) r.catch(function () {}); } } catch (x) {}
+    }
+    // The plugin calls this when its window opens or closes. Moving the browser between windows can make iOS
+    // pause the player for a moment; anything paused by that (not by a touch) is started again.
+    window.__webtapWindowMoved = function () {
+      movedAt = Date.now();
+      if (lastPause && movedAt - lastPause.t < 2500) restart(lastPause.el);
+      try { if (window.__webtapResumeAudio) window.__webtapResumeAudio(); } catch (x) {}
+    };
     document.addEventListener('pause', function (e) {
       var el = e.target;
       var reallyHidden = false;
       try { reallyHidden = !!(realHidden && realHidden.get.call(document)); } catch (x) {}
-      if (!reallyHidden || !el || el.ended || Date.now() - lastGesture < 1500) return;
+      if (!el || el.ended || Date.now() - lastGesture < 1500) return;
+      lastPause = { el: el, t: Date.now() };
+      if (!reallyHidden && Date.now() - movedAt > 2500) return;
       var now = Date.now();
       if (now - retryWindow > 10000) { retryWindow = now; retries = 0; }
       if (++retries > 5) return;
-      setTimeout(function () { try { if (el.paused && !el.ended) { var r = nativePlay.call(el); if (r && r.catch) r.catch(function () {}); } } catch (x) {} }, 150);
+      setTimeout(function () { restart(el); }, 150);
     }, true);
   })();
 
@@ -288,6 +301,7 @@
   function resumeMedia() {
     if (mediaCtx && mediaCtx.state !== 'running') { try { mediaCtx.resume(); } catch (e) {} }
   }
+  window.__webtapResumeAudio = resumeMedia;
   var streamUrls = {};                   // blob: address -> the Media Source behind it
   function streamOf(el) {
     try {

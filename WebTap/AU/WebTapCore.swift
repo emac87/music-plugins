@@ -106,15 +106,24 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         }
         guard let keeper = keeperWindow, let host = keeper.rootViewController?.view else { return }
         keeper.isHidden = false
-        wv.removeFromSuperview()
+        // Added straight into the keeper window (no separate removal), so the page is never without a window.
         wv.translatesAutoresizingMaskIntoConstraints = true
         wv.frame = host.bounds
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(wv)
+        noteMoved()
+    }
+
+    /// Tells the page its window just changed, so a player iOS paused during the move starts again.
+    func noteMoved() {
+        webView?.evaluateJavaScript("window.__webtapWindowMoved && window.__webtapWindowMoved()", completionHandler: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.webView?.evaluateJavaScript("window.__webtapWindowMoved && window.__webtapWindowMoved()", completionHandler: nil)
+        }
     }
 
     /// Call after the browser has been put back into the plugin window.
-    func unpark() { keeperWindow?.isHidden = true }
+    func unpark() { keeperWindow?.isHidden = true; noteMoved() }
 
     // MARK: Ad blocker
 
