@@ -25,9 +25,9 @@ else()
 endif()
 
 if(APPLE)
-    set(LF_FORMATS AU VST3)
+    set(LF_FORMATS AU VST3 Standalone)
 else()
-    set(LF_FORMATS VST3)
+    set(LF_FORMATS VST3 Standalone)
 endif()
 
 juce_add_plugin(LightfoldPlugin
@@ -44,6 +44,8 @@ juce_add_plugin(LightfoldPlugin
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     NEEDS_WEB_BROWSER TRUE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Lightfold listens to sound so the visuals can move with it."
     NEEDS_WEBVIEW2 TRUE
     AU_MAIN_TYPE kAudioUnitType_MusicEffect
     VST3_CATEGORIES Fx Analyzer)

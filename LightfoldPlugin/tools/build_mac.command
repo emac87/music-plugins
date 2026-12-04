@@ -32,4 +32,6 @@ say "Checking the Audio Unit with auval..."
 AUVAL=passed
 auval -v aumf Lfld Evmc > "$ROOT/tools/auval_Lfld.log" 2>&1 || AUVAL=failed
 say "AUVAL $AUVAL"
+# the standalone version of the same plug-in, opened so the editor can be looked at without a DAW
+[ -d "$A/Standalone/$n.app" ] && { codesign --force --deep --sign - "$A/Standalone/$n.app" >> "$LOG" 2>&1; open "$A/Standalone/$n.app"; say "OPENED standalone"; }
 done_ "BUILD_MAC_RESULT=OK auval=$AUVAL" 0

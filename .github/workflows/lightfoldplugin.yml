@@ -48,7 +48,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows (VST3)
+    name: Windows (VST3, program)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,14 +58,16 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -A x64
       - name: Build
-        run: cmake --build build --config Release --target LightfoldPlugin_VST3
+        run: cmake --build build --config Release --target LightfoldPlugin_VST3 LightfoldPlugin_Standalone
       - name: Package
         shell: pwsh
         run: |
           $a = "build/LightfoldPlugin_artefacts/Release"
           New-Item -ItemType Directory -Force "Lightfold" | Out-Null
           Copy-Item -Recurse "$a/VST3/Lightfold.vst3" "Lightfold/"
+          Copy-Item "$a/Standalone/Lightfold.exe" "Lightfold/"
           @("Lightfold - projection mapping inside your DAW (open the plug-in, then Open output window)", "",
+            "Lightfold.exe   The same thing as a program, no DAW needed: run it from anywhere. SmartScreen may warn (not signed): More info > Run anyway.",
             "Lightfold.vst3  VST3: copy the whole folder to C:\Program Files\Common Files\VST3\ and rescan in your DAW.", "",
             "Needs the Microsoft WebView2 Runtime (already on Windows 11 and most Windows 10 PCs).",
             "First build, not signed and not yet tried in a Windows DAW.") | Set-Content "Lightfold/README.txt"
