@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		B2000000000000000000000A /* WebTapAU.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* WebTapAU.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B3000000000000000000000A /* WebTapBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B30000000000000000000001 /* WebTapBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -17,6 +18,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = B20000000000000000000006;
 			remoteInfo = WebTapAU;
+		};
+		B3000000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B1000000000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B30000000000000000000006;
+			remoteInfo = WebTapBroadcast;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -28,6 +36,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				B2000000000000000000000A /* WebTapAU.appex in Embed Foundation Extensions */,
+				B3000000000000000000000A /* WebTapBroadcast.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -37,7 +46,9 @@
 /* Begin PBXFileReference section */
 		B10000000000000000000001 /* WebTap.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WebTap.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000001 /* WebTapAU.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WebTapAU.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B30000000000000000000001 /* WebTapBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WebTapBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B2000000000000000000000E /* AUInfo.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = AUInfo.plist; sourceTree = "<group>"; };
+		B3000000000000000000000E /* BroadcastInfo.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = BroadcastInfo.plist; sourceTree = "<group>"; };
 		B10000000000000000000010 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -47,9 +58,19 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		B40000000000000000000002 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 		B20000000000000000000002 /* AU */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = AU;
+			sourceTree = "<group>";
+		};
+		B30000000000000000000002 /* Broadcast */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Broadcast;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -69,6 +90,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B30000000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -77,8 +105,11 @@
 			children = (
 				B10000000000000000000002 /* App */,
 				B20000000000000000000002 /* AU */,
+				B30000000000000000000002 /* Broadcast */,
+				B40000000000000000000002 /* Shared */,
 				B10000000000000000000010 /* Info.plist */,
 				B2000000000000000000000E /* AUInfo.plist */,
+				B3000000000000000000000E /* BroadcastInfo.plist */,
 				B10000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -88,6 +119,7 @@
 			children = (
 				B10000000000000000000001 /* WebTap.app */,
 				B20000000000000000000001 /* WebTapAU.appex */,
+				B30000000000000000000001 /* WebTapBroadcast.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,6 +140,7 @@
 			);
 			dependencies = (
 				B2000000000000000000000D /* PBXTargetDependency */,
+				B3000000000000000000000D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				B10000000000000000000002 /* App */,
@@ -132,6 +165,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
+				B40000000000000000000002 /* Shared */,
 				B20000000000000000000002 /* AU */,
 			);
 			name = WebTapAU;
@@ -139,6 +173,29 @@
 			);
 			productName = WebTapAU;
 			productReference = B20000000000000000000001 /* WebTapAU.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B30000000000000000000006 /* WebTapBroadcast */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B30000000000000000000007 /* Build configuration list for PBXNativeTarget "WebTapBroadcast" */;
+			buildPhases = (
+				B30000000000000000000004 /* Sources */,
+				B30000000000000000000003 /* Frameworks */,
+				B30000000000000000000005 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B40000000000000000000002 /* Shared */,
+				B30000000000000000000002 /* Broadcast */,
+			);
+			name = WebTapBroadcast;
+			packageProductDependencies = (
+			);
+			productName = WebTapBroadcast;
+			productReference = B30000000000000000000001 /* WebTapBroadcast.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -155,6 +212,9 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					B20000000000000000000006 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					B30000000000000000000006 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -175,6 +235,7 @@
 			targets = (
 				B10000000000000000000006 /* WebTap */,
 				B20000000000000000000006 /* WebTapAU */,
+				B30000000000000000000006 /* WebTapBroadcast */,
 			);
 		};
 /* End PBXProject section */
@@ -188,6 +249,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B20000000000000000000005 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B30000000000000000000005 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -211,6 +279,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B30000000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -218,6 +293,11 @@
 			isa = PBXTargetDependency;
 			target = B20000000000000000000006 /* WebTapAU */;
 			targetProxy = B2000000000000000000000C /* PBXContainerItemProxy */;
+		};
+		B3000000000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B30000000000000000000006 /* WebTapBroadcast */;
+			targetProxy = B3000000000000000000000C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -326,12 +406,38 @@
 				CURRENT_PROJECT_VERSION = 202612041105;
 				DEVELOPMENT_TEAM = 4YRKXPJ3P5;
 				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = WebTapAU.entitlements;
 				INFOPLIST_FILE = AUInfo.plist;
-				SWIFT_OBJC_BRIDGING_HEADER = "AU/WebTap-Bridging.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Shared/WebTap-Bridging.h";
 				INFOPLIST_KEY_CFBundleDisplayName = "Web Tap";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.evanmcintosh.webtap.au;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B30000000000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 202612041105;
+				DEVELOPMENT_TEAM = 4YRKXPJ3P5;
+				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = WebTapBroadcast.entitlements;
+				INFOPLIST_FILE = BroadcastInfo.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "Shared/WebTap-Bridging.h";
+				INFOPLIST_KEY_CFBundleDisplayName = "Web Tap";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.evanmcintosh.webtap.broadcast;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -350,12 +456,38 @@
 				CURRENT_PROJECT_VERSION = 202612041105;
 				DEVELOPMENT_TEAM = 4YRKXPJ3P5;
 				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = WebTapAU.entitlements;
 				INFOPLIST_FILE = AUInfo.plist;
-				SWIFT_OBJC_BRIDGING_HEADER = "AU/WebTap-Bridging.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Shared/WebTap-Bridging.h";
 				INFOPLIST_KEY_CFBundleDisplayName = "Web Tap";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.evanmcintosh.webtap.au;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B30000000000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 202612041105;
+				DEVELOPMENT_TEAM = 4YRKXPJ3P5;
+				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = WebTapBroadcast.entitlements;
+				INFOPLIST_FILE = BroadcastInfo.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "Shared/WebTap-Bridging.h";
+				INFOPLIST_KEY_CFBundleDisplayName = "Web Tap";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.evanmcintosh.webtap.broadcast;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -392,6 +524,15 @@
 			buildConfigurations = (
 				B20000000000000000000008 /* Debug */,
 				B20000000000000000000009 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B30000000000000000000007 /* Build configuration list for PBXNativeTarget "WebTapBroadcast" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B30000000000000000000008 /* Debug */,
+				B30000000000000000000009 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

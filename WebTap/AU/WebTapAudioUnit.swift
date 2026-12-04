@@ -42,11 +42,17 @@ public final class WebTapAudioUnit: AUAudioUnit {
 
     public override var internalRenderBlock: AUInternalRenderBlock {
         let ring = core.ring
+        let pipe = core.broadcastPipe
+        let source = core.sourceFlag, rate = core.rateFlag
         let left = bufL, right = bufR
         let cap = AUAudioFrameCount(WebTapAudioUnit.maxFrames)
         return { _, _, frameCount, _, outputData, _, _ in
             let frames = frameCount < cap ? frameCount : cap
-            tapring_read(ring, left, right, Int32(frames))
+            if tapflag_get(source) == 1 {
+                sharedtap_read(pipe, left, right, Int32(frames), Double(tapflag_get(rate)))
+            } else {
+                tapring_read(ring, left, right, Int32(frames))
+            }
             let abl = UnsafeMutableAudioBufferListPointer(outputData)
             let bytes = Int(frames) * MemoryLayout<Float>.size
             var ch = 0
@@ -69,13 +75,19 @@ public final class WebTapAudioUnit: AUAudioUnit {
         get {
             var state = super.fullState ?? [:]
             state["webtap.url"] = core.savedAddress
+            state["webtap.broadcast"] = core.broadcastMode
             return state
         }
         set {
             super.fullState = newValue
-            if let address = newValue?["webtap.url"] as? String {
+            let address = newValue?["webtap.url"] as? String
+            let broadcast = newValue?["webtap.broadcast"] as? Bool
+            if address != nil || broadcast != nil {
                 let core = self.core
-                DispatchQueue.main.async { core.load(address) }
+                DispatchQueue.main.async {
+                    if let broadcast = broadcast { core.setBroadcastMode(broadcast) }
+                    if let address = address { core.load(address) }
+                }
             }
         }
     }

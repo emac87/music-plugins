@@ -11,6 +11,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
     private let reloadButton = UIButton(type: .system)
     private let addressField = UITextField()
     private let statusLabel = UILabel()
+    private let sourcePicker = UISegmentedControl(items: ["Page", "Broadcast"])
     private let webHolder = UIView()
     private var timer: Timer?
     private var attached = false
@@ -55,14 +56,21 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         bar.spacing = 4
         bar.alignment = .center
 
+        sourcePicker.selectedSegmentIndex = 0
+        sourcePicker.selectedSegmentTintColor = accent
+        sourcePicker.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 12, weight: .semibold)], for: .normal)
+        sourcePicker.setTitleTextAttributes([.foregroundColor: UIColor.black, .font: UIFont.systemFont(ofSize: 12, weight: .semibold)], for: .selected)
+        sourcePicker.addTarget(self, action: #selector(sourceChanged), for: .valueChanged)
+        sourcePicker.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
         statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
         statusLabel.textColor = UIColor(white: 0.7, alpha: 1)
-        statusLabel.numberOfLines = 2
+        statusLabel.numberOfLines = 4
         statusLabel.text = "Starting…"
 
         webHolder.backgroundColor = ink
 
-        let stack = UIStackView(arrangedSubviews: [bar, statusLabel, webHolder])
+        let stack = UIStackView(arrangedSubviews: [bar, sourcePicker, statusLabel, webHolder])
         stack.axis = .vertical
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -110,16 +118,28 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         guard let core = audioUnit?.core else { return }
         if !addressField.isFirstResponder { addressField.text = core.displayAddress }
         backButton.isEnabled = core.webView?.canGoBack ?? false
+        sourcePicker.selectedSegmentIndex = core.broadcastMode ? 1 : 0
     }
 
     private func refreshStatus() {
         guard let core = audioUnit?.core else { return }
         let outPeak = tapring_take_peak(core.ring)
         var line: String
-        if core.isFlowing {
+        if core.broadcastMode {
+            if core.broadcastPipe == nil {
+                line = "Broadcast is not available in this build."
+                statusLabel.textColor = UIColor(white: 0.7, alpha: 1)
+            } else if core.isBroadcastRunning {
+                line = "● Broadcast is going to the DAW. It hears everything the phone plays, this DAW included: mute this channel's output or it will echo."
+                statusLabel.textColor = accent
+            } else {
+                line = "○ Start the broadcast: open Control Center, hold Screen Recording, pick Web Tap, Start Broadcast. Ring/silent switch must be on ring."
+                statusLabel.textColor = UIColor(white: 0.7, alpha: 1)
+            }
+        } else if core.isFlowing {
             let khz = String(format: "%.1f", core.sourceRate / 1000)
             line = "● Sound is going to the DAW  ·  \(khz) kHz  ·  \(core.bufferedMilliseconds) ms waiting"
-            if outPeak <= 0 { line += "  ·  DAW not pulling audio" }
+            if outPeak <= 0 { line += "  ·  but it is silent (player muted, or the DAW is not running audio)" }
             statusLabel.textColor = accent
         } else {
             line = "○ Waiting for sound from the page"
@@ -129,6 +149,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         statusLabel.text = line
     }
 
+    @objc private func sourceChanged() { audioUnit?.core.setBroadcastMode(sourcePicker.selectedSegmentIndex == 1) }
     @objc private func goBack() { audioUnit?.core.webView?.goBack() }
     @objc private func goHome() { audioUnit?.core.load(WebTapCore.startAddress) }
     @objc private func reload() { audioUnit?.core.webView?.reload() }

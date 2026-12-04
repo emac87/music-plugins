@@ -10,6 +10,16 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     /// The pipe: page sound goes in on the main thread, the audio thread reads it out.
     let ring: OpaquePointer = tapring_create(1 << 17)
 
+    /// The broadcast pipe (everything the phone plays, when a Web Tap broadcast is running). Nil if unavailable.
+    let broadcastPipe: OpaquePointer? = WebTapShared.openBroadcastPipe()
+    /// Which source the audio thread plays: 0 = the page, 1 = the broadcast.
+    let sourceFlag: OpaquePointer = tapflag_create(0)
+    /// The DAW's sample rate, for the audio thread.
+    let rateFlag: OpaquePointer = tapflag_create(48000)
+    private(set) var broadcastMode = false
+    private var lastBroadcastPos: UInt32 = 0
+    private var lastBroadcastChange: CFTimeInterval = 0
+
     private(set) var webView: WKWebView?
     private(set) var hostSampleRate: Double = 48000
     private var pendingAddress: String? = WebTapCore.startAddress
@@ -31,15 +41,57 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     private var prevL: Float = 0, prevR: Float = 0
     private var scratch = [Float](repeating: 0, count: 16384)
 
-    deinit { tapring_destroy(ring) }
+    deinit {
+        tapring_destroy(ring)
+        if let pipe = broadcastPipe { sharedtap_close(pipe) }
+        tapflag_destroy(sourceFlag)
+        tapflag_destroy(rateFlag)
+    }
 
     func setHostSampleRate(_ rate: Double) {
         hostSampleRate = rate > 8000 ? rate : 48000
+        tapflag_set(rateFlag, Int32(hostSampleRate))
         // Gather about 90 ms before playing; never sit more than about 400 ms behind.
         tapring_set_levels(ring, Int32(hostSampleRate * 0.09), Int32(hostSampleRate * 0.4))
     }
 
     var isFlowing: Bool { CACurrentMediaTime() - lastAudioTime < 0.6 }
+
+    /// True while a broadcast is delivering sound (checked from the screen's timer).
+    var isBroadcastRunning: Bool {
+        guard let pipe = broadcastPipe else { return false }
+        let pos = sharedtap_write_pos(pipe)
+        let now = CACurrentMediaTime()
+        if pos != lastBroadcastPos { lastBroadcastPos = pos; lastBroadcastChange = now }
+        return lastBroadcastChange > 0 && now - lastBroadcastChange < 1.0
+    }
+
+    /// Switches between taking sound from the page and taking it from a broadcast. Main thread only.
+    func setBroadcastMode(_ on: Bool) {
+        guard on != broadcastMode else { return }
+        broadcastMode = on
+        tapflag_set(sourceFlag, on ? 1 : 0)
+        lastLog = ""
+        installScript()
+        // The page has to start again so its sound goes the new way.
+        if let wv = webView {
+            if wv.url?.host == "webtap.invalid" || wv.url == nil { load(WebTapCore.startAddress) } else { wv.reload() }
+        }
+        onChange?()
+    }
+
+    private func installScript() {
+        guard let content = webView?.configuration.userContentController else { return }
+        content.removeAllUserScripts()
+        let bundle = Bundle(for: WebTapCore.self)
+        var js = "window.__webtapSR=\(Int(hostSampleRate));window.__webtapMode='\(broadcastMode ? "broadcast" : "page")';\n"
+        if let url = bundle.url(forResource: "tap", withExtension: "js"), let text = try? String(contentsOf: url, encoding: .utf8) {
+            js += text
+        } else {
+            lastLog = "tap.js missing from the plugin"
+        }
+        content.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     var bufferedMilliseconds: Int { Int(Double(tapring_available(ring)) / hostSampleRate * 1000) }
 
     // MARK: Browser
@@ -55,14 +107,6 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
         let content = WKUserContentController()
-        let bundle = Bundle(for: WebTapCore.self)
-        var js = "window.__webtapSR=\(Int(hostSampleRate));\n"
-        if let url = bundle.url(forResource: "tap", withExtension: "js"), let text = try? String(contentsOf: url, encoding: .utf8) {
-            js += text
-        } else {
-            lastLog = "tap.js missing from the plugin"
-        }
-        content.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         content.add(WeakMessageHandler(self), name: "tap")
         cfg.userContentController = content
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: cfg)
@@ -74,6 +118,7 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         wv.backgroundColor = UIColor(red: 0.047, green: 0.063, blue: 0.086, alpha: 1)
         #endif
         webView = wv
+        installScript()
         if let address = pendingAddress {
             pendingAddress = nil
             load(address)

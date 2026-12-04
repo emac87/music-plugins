@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import CoreAudioKit
+import ReplayKit
 
 /// The Web Tap app is only a carrier for the plugin, plus a tiny test host:
 /// it loads the plugin the same way a DAW does and shows how loud the sound arriving from it is.
@@ -91,7 +92,7 @@ final class MiniHost: ObservableObject {
         if !autotest.isEmpty {
             let auto = autotest
             var state = unit.auAudioUnit.fullState ?? [:]
-            state["webtap.url"] = "webtap://start?auto=" + auto
+            state["webtap.url"] = UserDefaults.standard.string(forKey: "autourl") ?? ("webtap://start?auto=" + auto)
             unit.auAudioUnit.fullState = state
         }
         unit.auAudioUnit.requestViewController { [weak self] controller in
@@ -103,6 +104,17 @@ final class MiniHost: ObservableObject {
             self.level = p
         }
     }
+}
+
+/// Apple's own button for starting a broadcast, pointed at Web Tap's broadcast extension.
+struct BroadcastButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        picker.preferredExtension = "com.evanmcintosh.webtap.broadcast"
+        picker.showsMicrophoneButton = false
+        return picker
+    }
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
 }
 
 struct PluginView: UIViewControllerRepresentable {
@@ -128,8 +140,12 @@ struct HostScreen: View {
                             .frame(width: geo.size.width * CGFloat(min(1, host.level)))
                     }
                 }.frame(height: 6)
-                Text("To use it for real: add Web Tap as an instrument in AUM, Logic or Loopy Pro.")
-                    .font(.system(size: 11)).foregroundColor(.white.opacity(0.55))
+                HStack(spacing: 8) {
+                    Text("To use it for real: add Web Tap as an instrument in AUM, Logic or Loopy Pro. For Broadcast mode, start the broadcast here or from Control Center.")
+                        .font(.system(size: 11)).foregroundColor(.white.opacity(0.55))
+                    Spacer(minLength: 0)
+                    BroadcastButton().frame(width: 44, height: 44)
+                }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color(red: 0.03, green: 0.04, blue: 0.06))
