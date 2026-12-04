@@ -15,30 +15,57 @@ export class Audio {
     if (!navigator.mediaDevices) return [];
     return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
   }
-  _open() {
-    this.stop(); this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    this.an = this.ctx.createAnalyser(); this.an.fftSize = 1024; this.an.smoothingTimeConstant = .55;
-    this.f = new Uint8Array(512); this.w = new Uint8Array(1024);
+  // Call this straight from a click or tap (before any file picker opens). The Mac and iPhone web
+  // views only let sound start from a tap, and by the time a file has been chosen that moment has passed.
+  prime() {
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.an = this.ctx.createAnalyser(); this.an.fftSize = 1024; this.an.smoothingTimeConstant = .55;
+      this.f = new Uint8Array(512); this.w = new Uint8Array(1024);
+    }
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => { });
   }
   async start(deviceId) { // microphone or any audio input
-    if (!navigator.mediaDevices) throw new Error('this browser gives no audio input here');
+    if (!navigator.mediaDevices) throw new Error('this app has no audio input here');
     const st = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    this._open(); this.ctx.createMediaStreamSource(st).connect(this.an); this.stream = st; this.on = true; this.mode = 'in';
+    this.stop(); this.prime(); this.node = this.ctx.createMediaStreamSource(st); this.node.connect(this.an);
+    this.stream = st; this.on = true; this.mode = 'in';
   }
-  async playFile(file) { // a music file, heard through the speakers and analysed
-    this._open(); const el = document.createElement('audio'); el.src = URL.createObjectURL(file); el.loop = true;
-    this.ctx.createMediaElementSource(el).connect(this.an); this.an.connect(this.ctx.destination);
-    this.el = el; this.name = file.name; this.on = true; this.mode = 'file'; await this.ctx.resume(); await el.play();
+  // A music file, heard through the speakers and analysed. The whole file is decoded up front, which is
+  // the most dependable way across browsers and web views. WAV and AIFF also have our own reader, for
+  // the kinds a system decoder turns down (32-bit float, 24-bit, "extensible" WAV, AIFF in Chrome).
+  async playFile(file) {
+    this.stop(); this.prime();
+    const bytes = await file.arrayBuffer(); let buf = null;
+    try { buf = await new Promise((ok, no) => { const p = this.ctx.decodeAudioData(bytes.slice(0), ok, no); if (p && p.catch) p.catch(no); }); } catch (e) { }
+    if (!buf) try { buf = readPcm(bytes, this.ctx); } catch (e) { }
+    if (buf) {
+      const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      src.connect(this.an); src.connect(this.ctx.destination); src.start(); this.node = src; this.how = buf.how || 'system';
+    } else { // last resort: let the system's own player try
+      const el = document.createElement('audio'); el.src = URL.createObjectURL(file); el.loop = true;
+      try { await el.play(); } catch (e) { URL.revokeObjectURL(el.src); throw new Error('this ' + (file.name.split('.').pop() || 'audio').toUpperCase() + ' file is in a format this device cannot play'); }
+      this.node = this.ctx.createMediaElementSource(el); this.node.connect(this.an); this.node.connect(this.ctx.destination); this.el = el; this.how = 'player';
+    }
+    this.name = file.name; this.on = true; this.mode = 'file';
+    if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume(), new Promise(r => setTimeout(r, 400))]);
+    if (this.ctx.state !== 'running') this.blocked = true; // sound is waiting for a tap (see toggle)
+  }
+  get paused() { return this.mode === 'file' && (this.el ? this.el.paused : this.ctx.state !== 'running'); }
+  toggle() { // pause or carry on; also what a tap does when the system held the sound back
+    this.blocked = false;
+    if (this.el) { this.el.paused ? this.el.play() : this.el.pause(); return; }
+    this.ctx.state === 'running' ? this.ctx.suspend() : this.ctx.resume();
   }
   stop() {
     if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+    if (this.node) { try { this.node.stop && this.node.stop(); } catch (e) { } try { this.node.disconnect(); } catch (e) { } }
     if (this.el) { this.el.pause(); URL.revokeObjectURL(this.el.src); }
-    if (this.ctx) this.ctx.close();
-    this.stream = this.ctx = this.el = null; this.on = false; this.mode = null;
+    this.stream = this.el = this.node = null; this.on = false; this.mode = null; this.blocked = false;
   }
   update(dt, bpm) {
     this._clock += dt; let hit = false;
-    const live = this.on && !(this.el && this.el.paused);
+    const live = this.on && !this.paused;
     if (live) {
       const f = this.f, w = this.w; this.an.getByteFrequencyData(f); this.an.getByteTimeDomainData(w);
       const raw = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += f[i]; return s / (b - a) / 255; };
@@ -106,3 +133,53 @@ export const Store = {
   get(id) { return this.tx('readonly', s => s.get(id)); },
   del(id) { return this.tx('readwrite', s => s.delete(id)); },
 };
+
+// ---- our own reader for plain (uncompressed) WAV and AIFF ----
+const tag = (v, o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+function ext80(v, o) { // the 80-bit number AIFF keeps its sample rate in
+  const e = ((v.getUint8(o) & 0x7f) << 8) | v.getUint8(o + 1), hi = v.getUint32(o + 2), lo = v.getUint32(o + 6);
+  return (hi * Math.pow(2, e - 16383 - 31)) + (lo * Math.pow(2, e - 16383 - 63));
+}
+export function readPcm(bytes, ctx) {
+  const v = new DataView(bytes), head = tag(v, 0);
+  let ch = 0, rate = 0, bits = 0, float = false, little = true, at = -1, len = 0, frames = 0;
+  if (head === 'RIFF' && tag(v, 8) === 'WAVE') {
+    for (let o = 12; o + 8 <= v.byteLength;) {
+      const id = tag(v, o), size = v.getUint32(o + 4, true);
+      if (id === 'fmt ') {
+        let fmt = v.getUint16(o + 8, true); ch = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true);
+        if (fmt === 0xfffe && size >= 26) fmt = v.getUint16(o + 32, true); // "extensible": the real kind is further in
+        if (fmt !== 1 && fmt !== 3) throw new Error('compressed WAV');
+        float = fmt === 3;
+      } else if (id === 'data') { at = o + 8; len = Math.min(size, v.byteLength - at); }
+      o += 8 + size + (size & 1);
+    }
+  } else if (head === 'FORM' && (tag(v, 8) === 'AIFF' || tag(v, 8) === 'AIFC')) {
+    little = false; const aifc = tag(v, 8) === 'AIFC';
+    for (let o = 12; o + 8 <= v.byteLength;) {
+      const id = tag(v, o), size = v.getUint32(o + 4);
+      if (id === 'COMM') {
+        ch = v.getUint16(o + 8); frames = v.getUint32(o + 10); bits = v.getUint16(o + 14); rate = ext80(v, o + 16);
+        if (aifc) { const c = tag(v, o + 26); if (c === 'sowt') little = true; else if (c === 'fl32' || c === 'FL32') float = true; else if (c === 'fl64' || c === 'FL64') { float = true; bits = 64; } else if (c !== 'NONE') throw new Error('compressed AIFF'); }
+      } else if (id === 'SSND') { const off = v.getUint32(o + 8); at = o + 16 + off; len = Math.min(size - 8 - off, v.byteLength - at); }
+      o += 8 + size + (size & 1);
+    }
+  } else throw new Error('not WAV or AIFF');
+  const bps = bits / 8;
+  if (at < 0 || !ch || !rate || ![1, 2, 3, 4, 8].includes(bps)) throw new Error('unreadable header');
+  const n = Math.floor(len / (bps * ch)); if (frames) frames = Math.min(frames, n); else frames = n;
+  if (!frames) throw new Error('no sound in file');
+  const out = ctx.createBuffer(Math.min(ch, 2), frames, Math.max(8000, Math.min(192000, Math.round(rate))));
+  for (let c = 0; c < out.numberOfChannels; c++) {
+    const d = out.getChannelData(c);
+    for (let i = 0, o = at + c * bps; i < frames; i++, o += bps * ch) {
+      d[i] = float ? (bps === 8 ? v.getFloat64(o, little) : v.getFloat32(o, little))
+        : bps === 1 ? (head === 'RIFF' ? (v.getUint8(o) - 128) / 128 : v.getInt8(o) / 128)
+        : bps === 2 ? v.getInt16(o, little) / 32768
+        : bps === 3 ? ((little ? (v.getUint8(o) | v.getUint8(o + 1) << 8 | v.getInt8(o + 2) << 16) : (v.getInt8(o) << 16 | v.getUint8(o + 1) << 8 | v.getUint8(o + 2))) / 8388608)
+        : v.getInt32(o, little) / 2147483648;
+    }
+  }
+  out.how = 'own reader';
+  return out;
+}

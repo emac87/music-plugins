@@ -93,11 +93,19 @@ function loadMedia(m, blob) {
   }
   mediaRT.set(m.id, rt);
 }
+// What a file is. Some systems report no type at all (often for WAV, AIFF or FLAC), so the name's ending counts too.
+const EXT = { audio: 'wav wave aif aiff aifc mp3 m4a aac flac ogg oga opus caf weba', video: 'mp4 m4v mov webm ogv mkv', image: 'png jpg jpeg gif webp bmp svg avif heic' };
+function kindOf(f) {
+  const t = f.type || '', e = (f.name.split('.').pop() || '').toLowerCase();
+  for (const k of ['audio', 'video', 'image']) if (t.startsWith(k + '/')) return k;
+  for (const k in EXT) if (EXT[k].split(' ').includes(e)) return k;
+  return null;
+}
 async function addFiles(files) {
   let last = null;
   for (const f of files) {
-    if (f.type.startsWith('audio')) { try { await audio.playFile(f); } catch (e) { toast('Could not play ' + f.name + ': ' + e.message); } renderTop(); continue; }
-    const kind = f.type.startsWith('video') ? 'video' : f.type.startsWith('image') ? 'image' : null;
+    const kind = kindOf(f);
+    if (kind === 'audio') { try { await audio.playFile(f); if (audio.blocked) toast('Tap ⏯ to start the sound'); } catch (e) { toast('Could not play ' + f.name + ': ' + e.message); } renderTop(); continue; }
     if (!kind) { toast(f.name + ' is not a video, image or music file'); continue; }
     const m = { id: uid(), name: f.name, kind }; state.media.push(m); loadMedia(m, f); last = m;
     try { await Store.put(m.id, { blob: f, name: f.name, kind }); } catch (e) { toast('Could not store ' + f.name + ' for next time'); }
@@ -389,9 +397,9 @@ async function renderTop() {
     h('div', { class: 'grp' }, btn('Test grid', () => { state.test = !state.test; renderTop(); save(); }, state.test ? 'on' : ''),
       h('label', { class: 'row tight' }, 'Master', h('input', { type: 'range', min: 0, max: 1, step: .01, value: state.master, oninput: e => { state.master = +e.target.value; save(); } }), learnBtn({ k: 'master' }))),
     h('div', { class: 'grp' },
-      btn(audio.mode === 'in' ? 'Listening' : 'Listen to audio', async () => { if (audio.mode === 'in') audio.stop(); else { try { await audio.start(); } catch (e) { toast('No audio input: ' + e.message); } } renderTop(); }, audio.mode === 'in' ? 'on' : ''),
-      btn(audio.mode === 'file' ? '■ ' + audio.name.slice(0, 18) : 'Play music file', () => { if (audio.mode === 'file') { audio.stop(); renderTop(); } else { addFiles.target = null; $('musicFile').click(); } }, audio.mode === 'file' ? 'on' : ''),
-      audio.mode === 'file' ? btn('⏯', () => { audio.el.paused ? audio.el.play() : audio.el.pause(); }, 'mini') : null,
+      btn(audio.mode === 'in' ? 'Listening' : 'Listen to audio', async () => { if (audio.mode === 'in') audio.stop(); else { audio.prime(); try { await audio.start(); } catch (e) { toast('No audio input: ' + e.message); } } renderTop(); }, audio.mode === 'in' ? 'on' : ''),
+      btn(audio.mode === 'file' ? '■ ' + audio.name.slice(0, 18) : 'Play music file', () => { if (audio.mode === 'file') { audio.stop(); renderTop(); } else { audio.prime(); addFiles.target = null; $('musicFile').click(); } }, audio.mode === 'file' ? 'on' : ''),
+      audio.mode === 'file' ? btn('⏯', () => audio.toggle(), 'mini') : null,
       audio.mode === 'in' && devs.length > 1 ? h('select', { onchange: async e => { try { await audio.start(e.target.value); } catch (er) { toast(er.message); } } }, devs.map(d => h('option', { value: d.deviceId }, d.label || 'Input'))) : null,
       audio.on ? h('label', { class: 'row tight' }, 'Sens', h('input', { type: 'range', min: .3, max: 3, step: .05, value: audio.sens, oninput: e => { audio.sens = +e.target.value; } })) : h('label', { class: 'row tight', title: 'Used when audio is off. 0 turns it off.' }, 'BPM', num(state.bpm, v => { state.bpm = Math.max(0, v); save(); })),
       h('span', { class: 'meter' }, h('i', { id: 'lvl' })), h('span', { id: 'beat', class: 'beat' }), h('span', { id: 'link', class: 'linkon', hidden: true }, 'Link')),
@@ -623,7 +631,7 @@ $('musicFile').addEventListener('change', async e => { await addFiles([...e.targ
 window.addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('drop'); });
 window.addEventListener('dragleave', () => stage.classList.remove('drop'));
 window.addEventListener('drop', async e => {
-  e.preventDefault(); stage.classList.remove('drop');
+  e.preventDefault(); stage.classList.remove('drop'); audio.prime();
   const files = [...(e.dataTransfer ? e.dataTransfer.files : [])]; if (!files.length) return;
   const [px, py] = spos(e), under = [...state.surfaces].reverse().find(q => q.visible && q.kind !== 'outline' && inside([px, py], outline(q)));
   const m = await addFiles(files); if (!m) return;

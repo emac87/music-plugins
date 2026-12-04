@@ -15,8 +15,9 @@
   <aside id="right"></aside>
 </main>
 <div id="toast"></div>
-<input type="file" id="mediaFile" accept="video/*,image/*" multiple hidden>
-<input type="file" id="musicFile" accept="audio/*" hidden>
+<!-- No accept filter on these two: iPhone and iPad grey out WAV and other audio when one is set. The app checks the file itself. -->
+<input type="file" id="mediaFile" multiple hidden>
+<input type="file" id="musicFile" hidden>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <script type="module" src="js/app.js"></script>
 </body>
