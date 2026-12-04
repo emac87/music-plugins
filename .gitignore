@@ -9,3 +9,6 @@ backups_local/
 JUCE
 *.ipa
 *.xcarchive
+# Web Tap has a hand-made Xcode project (not generated), so keep it
+!WebTap/WebTap.xcodeproj
+WebTap/WebTap.xcodeproj/project.xcworkspace/

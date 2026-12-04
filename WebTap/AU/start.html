@@ -1,0 +1,99 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Web Tap</title>
+<style>
+  body { margin:0; padding:22px 18px 40px; background:#0c1016; color:#e8edf4; font:16px -apple-system, system-ui, sans-serif; }
+  h1 { font-size:22px; margin:0 0 4px; color:#5fd4ff; letter-spacing:.5px; }
+  p { color:#9fb0c3; margin:6px 0 16px; line-height:1.35; }
+  button, a.link { display:block; width:100%; box-sizing:border-box; margin:10px 0; padding:14px 16px; border-radius:12px;
+    border:1px solid #243244; background:#141c27; color:#e8edf4; font-size:16px; text-align:left; text-decoration:none; }
+  button.on { background:#0e3a4d; border-color:#5fd4ff; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:1px; color:#6f8196; margin:24px 0 4px; }
+  #state { color:#5fd4ff; min-height:20px; }
+</style></head>
+<body>
+<h1>WEB TAP</h1>
+<p>Anything that plays in this browser comes out of the plugin in your DAW. Type an address above, or try the tests below.</p>
+<div id="state"></div>
+
+<h2>Tests</h2>
+<button id="tone">Play test tone (Web Audio)</button>
+<button id="media">Play test beeps (audio player)</button>
+
+<h2>Sites to try</h2>
+<a class="link" href="https://m.youtube.com">YouTube</a>
+<a class="link" href="https://soundcloud.com">SoundCloud</a>
+<a class="link" href="https://bandcamp.com/discover">Bandcamp</a>
+<a class="link" href="https://somafm.com/player/#/now-playing/groovesalad">SomaFM radio</a>
+
+<script>
+var state = document.getElementById('state');
+var ctx = null, osc = null, gain = null, lfo = null;
+function toneOn() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume();
+  osc = ctx.createOscillator(); gain = ctx.createGain(); lfo = ctx.createOscillator();
+  var lfoGain = ctx.createGain();
+  osc.type = 'sawtooth'; osc.frequency.value = 220; gain.gain.value = 0.25;
+  lfo.frequency.value = 0.5; lfoGain.gain.value = 110;
+  lfo.connect(lfoGain); lfoGain.connect(osc.frequency);
+  osc.connect(gain); gain.connect(ctx.destination);
+  osc.start(); lfo.start();
+  document.getElementById('tone').classList.add('on');
+  state.textContent = 'Test tone playing (Web Audio)';
+}
+function toneOff() {
+  try { osc.stop(); lfo.stop(); } catch (e) {}
+  osc = null;
+  document.getElementById('tone').classList.remove('on');
+  state.textContent = '';
+}
+document.getElementById('tone').onclick = function () { if (osc) toneOff(); else toneOn(); };
+
+// A short beep pattern built as a WAV file and played by an ordinary <audio> player.
+function beepWav() {
+  var sr = 44100, secs = 2, n = sr * secs, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  function str(o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (var i = 0; i < n; i++) {
+    var t = i / sr, step = Math.floor(t * 4), on = (t * 4 - step) < 0.5;
+    var f = [330, 440, 550, 660][step % 4];
+    v.setInt16(44 + i * 2, on ? Math.sin(2 * Math.PI * f * t) * 9000 : 0, true);
+  }
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+var player = null;
+function mediaOn() {
+  if (!player) { player = new Audio(beepWav()); player.loop = true; }
+  player.play().then(function () {
+    document.getElementById('media').classList.add('on');
+    state.textContent = 'Test beeps playing (audio player)';
+  }).catch(function (e) { state.textContent = 'Player could not start: ' + e; });
+}
+function mediaOff() {
+  player.pause();
+  document.getElementById('media').classList.remove('on');
+  state.textContent = '';
+}
+document.getElementById('media').onclick = function () { if (player && !player.paused) mediaOff(); else mediaOn(); };
+
+var AUTO = '__AUTO__';
+if (AUTO === 'tone') setTimeout(toneOn, 600);
+if (AUTO === 'media') setTimeout(mediaOn, 600);
+// Self-test of the plugin's pipe without the browser's audio engine: sends a ready-made tone.
+if (AUTO === 'pipe') {
+  var ph = 0, sr = 44100, n = 2048;
+  state.textContent = 'Pipe self-test: sending a ready-made tone';
+  setInterval(function () {
+    var f = new Float32Array(n * 2);
+    for (var i = 0; i < n; i++) { var v = Math.sin(ph) * 0.5; ph += 2 * Math.PI * 440 / sr; f[2 * i] = v; f[2 * i + 1] = v; }
+    var u8 = new Uint8Array(f.buffer), str = '';
+    for (var j = 0; j < u8.length; j += 0x8000) str += String.fromCharCode.apply(null, u8.subarray(j, j + 0x8000));
+    window.webkit.messageHandlers.tap.postMessage({ t: 'pcm', id: 'selftest', sr: sr, d: btoa(str) });
+  }, 1000 * n / sr);
+}
+</script>
+</body></html>
