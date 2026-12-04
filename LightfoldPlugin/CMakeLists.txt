@@ -52,7 +52,7 @@ juce_add_plugin(LightfoldPlugin
 
 juce_add_binary_data(LightfoldWeb SOURCES
     web/index.html web/style.css web/icon.png
-    web/js/app.js web/js/gl.js web/js/io.js web/js/visuals.js)
+    web/js/app.js web/js/gl.js web/js/io.js web/js/presets.js web/js/visuals.js)
 set_target_properties(LightfoldWeb PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
 target_sources(LightfoldPlugin PRIVATE Source/Plugin.cpp)

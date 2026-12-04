@@ -1,6 +1,7 @@
 import { Renderer, evalWarp, resampleGrid, hex } from './gl.js';
 import { VIS, visById } from './visuals.js';
 import { Audio, Midi, Store } from './io.js';
+import { SHOWS, LOOKS } from './presets.js';
 
 const KEY = 'lightfold.project.v1';
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -386,11 +387,87 @@ function select(label, value, options, on) {
 const btn = (label, onclick, cls = '') => h('button', { class: cls, onclick }, label);
 const num = (value, on, attrs = {}) => h('input', { type: 'number', value, class: 'num', ...attrs, onchange: e => on(+e.target.value || 0) });
 
+// ---------- presets ----------
+// Shows and looks are described in presets.js; these turn a description into real surfaces.
+const PRESET_KEY = 'lightfold.presets.v1';
+const box4 = b => [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]];
+function dress(s, d) { // put a look (source, effects, reactions...) on a surface
+  if (d.src) {
+    const { speed, react, scale, c1, c2, drive, ...rest } = d.src, v = d.src.visual && visById[d.src.visual];
+    Object.assign(s.src, rest); if (d.src.visual) s.src.type = 'visual';
+    const given = Object.fromEntries(Object.entries({ speed, react, scale, c1, c2, drive }).filter(([, x]) => x !== undefined));
+    s.src.p = Object.assign({}, s.src.p, d.src.visual ? { speed: 1, react: .5, scale: 1, drive: 'audio', c1: v.c1, c2: v.c2 } : {}, given);
+  }
+  if (d.fx) s.fx = Object.assign(defFx(), d.fx);
+  if (d.mods) s.mods = [0, 1].map(i => Object.assign(defMod(), d.mods[i]));
+  for (const k of ['grid', 'edge', 'follow', 'line']) if (d[k] && s[k]) Object.assign(s[k], d[k]);
+  for (const k of ['blend', 'opacity']) if (d[k] !== undefined) s[k] = d[k];
+}
+function buildSurface(d) {
+  const s = newSurface(d.kind || 'quad'); s.name = d.name || s.name;
+  if (d.pts) s.pts = clone(d.pts); else if (d.box) s.pts = box4(d.box);
+  if (d.bend) { resampleGrid(s, 4, 2); s.pts = s.pts.map((q, i) => [q[0], q[1] - Math.sin(Math.PI * (i % 5) / 4) * d.bend]); } // bow it like a curved screen
+  dress(s, d); return norm(s);
+}
+function buildShow(def) {
+  const surfaces = def.surfaces.map(buildSurface);
+  const scenes = (def.scenes || []).map(sc => {
+    const surf = {};
+    surfaces.forEach((x, i) => { const c = clone(x); dress(c, { fx: {}, mods: [], ...(sc.looks[i] || {}) }); surf[x.id] = { visible: c.visible, opacity: c.opacity, src: c.src, fx: c.fx, mods: c.mods, follow: c.follow, grid: c.grid, line: c.line }; });
+    return { id: uid(), name: sc.name, surf };
+  });
+  const cues = (def.cues || []).map(c => ({ id: uid(), sceneId: scenes[c.scene].id, dur: c.dur || 8, beats: c.beats || 0, fade: c.fade === undefined ? 1 : c.fade }));
+  return { surfaces, scenes, cues, bpm: def.bpm || 0 };
+}
+async function loadShow(pr) {
+  if (state.surfaces.length && !await ask(`Load "${pr.name}"? It replaces the surfaces, scenes and cues you have now.`)) return;
+  state.surfaces.forEach(x => R.drop(x.id)); cuePlaying = false; cue = null; fade = null;
+  Object.assign(state, pr.state ? clone(pr.state) : buildShow(pr)); state.surfaces.forEach(norm);
+  state.cur = null; state.test = false; sel = null; selPt = null; closePresets(); layoutStage(); renderAll(); save();
+  if (state.surfaces.some(x => x.src.type === 'camera') && !streams.camera) startStream('camera');
+  if (pr.play && state.cues.length) { cuePlaying = true; cueGo(0); }
+  toast(pr.name + ' loaded' + (state.bpm && !audio.on ? `. It is ticking at ${state.bpm} BPM until you turn on audio.` : ''));
+}
+function loadLook(l) {
+  const s = selS(); if (!s || s.kind === 'outline') { toast('Select a surface first. A look changes what that surface shows.'); return; }
+  const d = { fx: {}, mods: [], ...l }; if (l.keepSource) delete d.src;
+  dress(s, d); closePresets(); renderAll(); save(); toast(l.name + ' is on ' + s.name);
+}
+const myPresets = () => { try { return JSON.parse(localStorage.getItem(PRESET_KEY)) || []; } catch (e) { return []; } };
+function saveMyPresets(list) { try { localStorage.setItem(PRESET_KEY, JSON.stringify(list)); return true; } catch (e) { toast('This preset could not be saved here.'); return false; } }
+function swatch(pr) { // two colours that hint at what the preset looks like
+  const d = pr.state ? pr.state.surfaces[0] : pr.surfaces ? pr.surfaces[0] : pr, src = d && d.src || {}, pp = src.p || src, v = visById[src.visual];
+  const a = pp.c1 || (v && v.c1) || (d && d.line && d.line.color) || '#5fd4ff', b = pp.c2 || (v && v.c2) || '#12151d';
+  return `linear-gradient(135deg, ${a}, ${b})`;
+}
+let presetTab = 'shows';
+function closePresets() { const el = $('presets'); if (el) el.remove(); }
+function openPresets() {
+  closePresets();
+  const tab = (id, label) => h('button', { class: presetTab === id ? 'on' : '', onclick: () => { presetTab = id; openPresets(); } }, label);
+  const card = (pr, onclick, extra) => h('div', { class: 'card' }, h('div', { class: 'sw', style: 'background:' + swatch(pr) }),
+    h('div', { class: 'ctext' }, h('b', {}, pr.name), h('p', {}, pr.about || ''), pr.tags ? h('div', { class: 'tags' }, pr.tags.map(t => h('span', {}, t))) : null),
+    h('div', { class: 'cbtn' }, h('button', { class: 'primary', onclick }, presetTab === 'looks' ? 'Use' : 'Load'), extra));
+  let body;
+  if (presetTab === 'shows') body = [h('p', { class: 'hint' }, 'Ready-made setups that show what Lightfold can do. Loading one replaces your current surfaces, then you drag its corners onto your own objects.'), h('div', { class: 'cards' }, SHOWS.map(pr => card(pr, () => loadShow(pr))))];
+  else if (presetTab === 'looks') { const s = selS(), ok = s && s.kind !== 'outline'; body = [h('p', { class: 'hint' }, ok ? `These change what "${s.name}" shows: its picture, effects and reactions. Its position and shape stay as they are.` : 'Select a surface first. A look changes what that surface shows, not where it sits.'), h('div', { class: 'cards' + (ok ? '' : ' off') }, LOOKS.map(l => card(l, () => loadLook(l))))]; }
+  else {
+    const mine = myPresets(), name = h('input', { placeholder: 'Name for this setup', value: '' });
+    const keep = () => { const n = name.value.trim(); if (!n) { toast('Give it a name first.'); return; } const { surfaces, scenes, cues, bpm, fade, loop } = state; if (saveMyPresets([...mine, { id: uid(), name: n, about: 'Saved ' + new Date().toLocaleDateString(), state: clone({ surfaces, scenes, cues, bpm, fade, loop }) }])) openPresets(); };
+    body = [h('p', { class: 'hint' }, 'Keep the setup you have now as your own preset. Videos and pictures stay on this device, so a preset that uses them only works here.'),
+      h('div', { class: 'row' }, name, h('button', { class: 'primary', onclick: keep }, 'Save current setup')),
+      mine.length ? h('div', { class: 'cards' }, mine.map(pr => card(pr, () => loadShow(pr), h('button', { class: 'danger', onclick: async () => { if (await ask('Delete your preset "' + pr.name + '"?')) { saveMyPresets(myPresets().filter(x => x.id !== pr.id)); openPresets(); } } }, 'Delete')))) : h('p', { class: 'hint' }, 'Nothing saved yet.')];
+  }
+  document.body.append(h('div', { id: 'presets', class: 'sheet', onclick: e => { if (e.target.id === 'presets') closePresets(); } },
+    h('div', {}, h('div', { class: 'shead' }, h('b', {}, 'Presets'), h('div', { class: 'tabs' }, tab('shows', 'Shows'), tab('looks', 'Looks'), tab('mine', 'Yours')), h('button', { onclick: closePresets, title: 'Close' }, '✕')), body)));
+}
+
 // ---------- top bar ----------
 async function renderTop() {
   const devs = audio.mode === 'in' ? await audio.devices() : [];
   const top = $('top'); fill(top,
     h('div', { class: 'brand' }, 'Lightfold'),
+    h('div', { class: 'grp' }, btn('Presets', openPresets)),
     h('div', { class: 'grp' }, btn(PLUGIN && outOpen ? 'Close output window' : 'Open output window', openOutput, 'primary'), btn('Match projector', matchOutput),
       num(state.out.w, v => { state.out.w = Math.max(16, v); layoutStage(); save(); }, { title: 'Output width' }), '×',
       num(state.out.h, v => { state.out.h = Math.max(16, v); layoutStage(); save(); }, { title: 'Output height' })),
@@ -622,6 +699,7 @@ window.addEventListener('keydown', e => {
   if (k && s) {
     e.preventDefault(); const m = e.shiftKey ? 10 : 1, dx = k[0] * m / state.out.w, dy = k[1] * m / state.out.h;
     if (selPt != null) s.pts[selPt] = [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]; else s.pts = s.pts.map(p => [p[0] + dx, p[1] + dy]); save();
+  } else if (e.key === 'Escape') { closePresets();
   } else if (e.key === 't' || e.key === 'T') { state.test = !state.test; renderTop(); save(); }
 });
 window.addEventListener('resize', layoutStage);
@@ -674,5 +752,5 @@ try {
     setTimeout(pollLink, wait);
   };
   if (!(navigator.maxTouchPoints > 1) && !PLUGIN) pollLink(); // phones and tablets use the AUv3 instead
-  window.lightfold = { get state() { return state; }, R, audio, midi, trackers, mediaRT };
+  window.lightfold = { get state() { return state; }, R, audio, midi, trackers, mediaRT, SHOWS, LOOKS, buildShow };
 } catch (e) { document.body.append(h('div', { class: 'fatal' }, 'Lightfold could not start: ' + e.message)); }
