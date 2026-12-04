@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lightfold</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top"></header>
+<main>
+  <aside id="left"></aside>
+  <section id="stage"><canvas id="view"></canvas><canvas id="over"></canvas></section>
+  <aside id="right"></aside>
+</main>
+<div id="toast"></div>
+<input type="file" id="mediaFile" accept="video/*,image/*" multiple hidden>
+<input type="file" id="musicFile" accept="audio/*" hidden>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

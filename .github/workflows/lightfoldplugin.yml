@@ -1,0 +1,107 @@
+name: Lightfold plug-in
+
+# Builds the Lightfold plug-in (LightfoldPlugin/ folder) and publishes it at a permanent link:
+#   https://github.com/emac87/music-plugins/releases/download/lightfold-latest/LightfoldPlugin-macos.zip
+#   (also LightfoldPlugin-windows.zip)
+on:
+  push:
+    paths: ["LightfoldPlugin/**", ".github/workflows/lightfoldplugin.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: LightfoldPlugin
+
+jobs:
+  macos:
+    name: macOS (AU, VST3)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Package
+        run: |
+          set -e
+          A=build/LightfoldPlugin_artefacts/Release
+          mkdir -p "Lightfold"
+          cp -R "$A/AU/Lightfold.component" "$A/VST3/Lightfold.vst3" "Lightfold/"
+          for b in "Lightfold/Lightfold.component" "Lightfold/Lightfold.vst3"; do codesign --force --deep --sign - "$b"; done
+          printf '%s\n' "Lightfold - projection mapping inside your DAW (open the plug-in, then Open output window)" "" \
+            "Lightfold.component  Audio Unit (Logic, GarageBand): copy to ~/Library/Audio/Plug-Ins/Components/" \
+            "Lightfold.vst3       VST3 (Ableton, Bitwig, Reaper...): copy to ~/Library/Audio/Plug-Ins/VST3/" "" \
+            "Not notarised. If a host won't load it, run in Terminal:" \
+            "  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Lightfold.component ~/Library/Audio/Plug-Ins/VST3/Lightfold.vst3" \
+            > "Lightfold/README.txt"
+          ditto -c -k --keepParent "Lightfold" LightfoldPlugin-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LightfoldPlugin-macos
+          path: LightfoldPlugin/LightfoldPlugin-macos.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows (VST3)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the WebView2 package (needed to build the web view on Windows)
+        shell: pwsh
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.2420.47 -OutputDirectory "$env:USERPROFILE\AppData\Local\PackageManagement\NuGet\Packages"
+      - name: Configure
+        run: cmake -S . -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --target LightfoldPlugin_VST3
+      - name: Package
+        shell: pwsh
+        run: |
+          $a = "build/LightfoldPlugin_artefacts/Release"
+          New-Item -ItemType Directory -Force "Lightfold" | Out-Null
+          Copy-Item -Recurse "$a/VST3/Lightfold.vst3" "Lightfold/"
+          @("Lightfold - projection mapping inside your DAW (open the plug-in, then Open output window)", "",
+            "Lightfold.vst3  VST3: copy the whole folder to C:\Program Files\Common Files\VST3\ and rescan in your DAW.", "",
+            "Needs the Microsoft WebView2 Runtime (already on Windows 11 and most Windows 10 PCs).",
+            "First build, not signed and not yet tried in a Windows DAW.") | Set-Content "Lightfold/README.txt"
+          Compress-Archive -Path "Lightfold" -DestinationPath LightfoldPlugin-windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LightfoldPlugin-windows
+          path: LightfoldPlugin/LightfoldPlugin-windows.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish "lightfold-latest" release
+    needs: [macos, windows]
+    if: always() && needs.macos.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: LightfoldPlugin-macos }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: LightfoldPlugin-windows }
+      - name: Move the tag and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f lightfold-latest "$GITHUB_SHA"
+          git push -f origin refs/tags/lightfold-latest
+          if ! gh release view lightfold-latest >/dev/null 2>&1; then
+            gh release create lightfold-latest --prerelease --title "Lightfold plug-in (latest build)" --notes "Newest Lightfold plug-in build."
+          fi
+          gh release upload lightfold-latest LightfoldPlugin-macos.zip --clobber
+          [ -f LightfoldPlugin-windows.zip ] && gh release upload lightfold-latest LightfoldPlugin-windows.zip --clobber
+          gh release edit lightfold-latest --target "$GITHUB_SHA" --notes "Newest Lightfold plug-in build (commit ${GITHUB_SHA::7}): Mac AU/VST3, Windows VST3."
