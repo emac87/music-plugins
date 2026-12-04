@@ -27,7 +27,7 @@ public:
         else
         {
             addToDesktop (juce::ComponentPeer::windowAppearsOnTaskbar | juce::ComponentPeer::windowHasTitleBar
-                          | juce::ComponentPeer::windowIsResizable | juce::ComponentPeer::windowHasCloseBox
+                          | juce::ComponentPeer::windowIsResizable | juce::ComponentPeer::windowHasCloseButton
                           | juce::ComponentPeer::windowHasMinimiseButton | juce::ComponentPeer::windowHasMaximiseButton);
             centreWithSize (960, 540);
         }
