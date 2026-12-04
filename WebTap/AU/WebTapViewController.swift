@@ -76,7 +76,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
 
         statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
         statusLabel.textColor = UIColor(white: 0.7, alpha: 1)
-        statusLabel.numberOfLines = 4
+        statusLabel.numberOfLines = 7
         statusLabel.text = "Starting…"
 
         webHolder.backgroundColor = ink
@@ -172,6 +172,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
             statusLabel.textColor = UIColor(white: 0.7, alpha: 1)
         }
         if !core.lastLog.isEmpty { line += "\n" + core.lastLog }
+        if !core.closedReport.isEmpty, CACurrentMediaTime() - core.closedReportTime < 120 { line += "\n" + core.closedReport }
         statusLabel.text = line
     }
 

@@ -97,7 +97,14 @@ final class MiniHost: ObservableObject {
             unit.auAudioUnit.fullState = state
         }
         if UserDefaults.standard.bool(forKey: "autohide") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in self?.pluginHidden = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in
+                self?.pluginHidden = true
+                // Some DAWs throw the plugin's window away when it closes instead of keeping it; -autorelease copies that.
+                if UserDefaults.standard.bool(forKey: "autorelease") { self?.pluginController = nil }
+            }
+            if UserDefaults.standard.bool(forKey: "autoshow") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 24) { [weak self] in self?.pluginHidden = false }
+            }
         }
         unit.auAudioUnit.requestViewController { [weak self] controller in
             DispatchQueue.main.async { self?.pluginController = controller }

@@ -38,6 +38,13 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     private(set) var lastAudioTime: CFTimeInterval = 0
     private(set) var sourceRate: Double = 0
     private(set) var lastLog = ""
+    /// What happened while the plugin window was last closed (from the page), for the status line.
+    private(set) var closedReport = ""
+    private(set) var closedReportTime: CFTimeInterval = 0
+    private var parkedScene = "none"
+    private(set) var parkCount = 0
+    private var sceneObservers: [NSObjectProtocol] = []
+    var sceneLog = ""
     /// Address to save in the DAW project (written on the main thread, read anywhere).
     private(set) var savedAddress = WebTapCore.startAddress
     var onChange: (() -> Void)?
@@ -111,19 +118,50 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         wv.frame = host.bounds
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(wv)
-        noteMoved()
+        if let scene = keeper.windowScene {
+            switch scene.activationState {
+            case .foregroundActive: parkedScene = "active"
+            case .foregroundInactive: parkedScene = "inactive"
+            case .background: parkedScene = "background"
+            default: parkedScene = "unattached"
+            }
+        } else { parkedScene = "none" }
+        parkCount += 1
+        noteMoved(closed: true)
     }
 
     /// Tells the page its window just changed, so a player iOS paused during the move starts again.
-    func noteMoved() {
-        webView?.evaluateJavaScript("window.__webtapWindowMoved && window.__webtapWindowMoved()", completionHandler: nil)
+    func noteMoved(closed: Bool) {
+        let js = "window.__webtapWindowMoved && window.__webtapWindowMoved(\(closed ? "true" : "false"))"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            self?.webView?.evaluateJavaScript("window.__webtapWindowMoved && window.__webtapWindowMoved()", completionHandler: nil)
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 
+    /// Most DAWs do not take the plugin's view out of its window when the window closes; iOS just puts the window's
+    /// scene in the background. So the scene is watched too, and the page is told the same way.
+    func watchScenes() {
+        guard sceneObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        sceneObservers.append(center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            self.sceneLog = String((self.sceneLog + " bg").suffix(40))
+            self.noteMoved(closed: true)
+        })
+        sceneObservers.append(center.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            self.sceneLog = String((self.sceneLog + " fg").suffix(40))
+            if self.closedReport.isEmpty || CACurrentMediaTime() - self.closedReportTime > 5 {
+                self.closedReport = "While closed: no report from the page yet (" + self.sceneLog.trimmingCharacters(in: .whitespaces) + ")"
+                self.closedReportTime = CACurrentMediaTime()
+            }
+            self.noteMoved(closed: false)
+        })
+    }
+
     /// Call after the browser has been put back into the plugin window.
-    func unpark() { keeperWindow?.isHidden = true; noteMoved() }
+    func unpark() { keeperWindow?.isHidden = true; noteMoved(closed: false) }
 
     // MARK: Ad blocker
 
@@ -182,6 +220,7 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     @discardableResult
     func ensureWebView() -> WKWebView {
         if let wv = webView { return wv }
+        watchScenes()
         let cfg = WKWebViewConfiguration()
         #if os(iOS)
         cfg.allowsInlineMediaPlayback = true
@@ -266,6 +305,11 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let dict = message.body as? [String: Any], let kind = dict["t"] as? String else { return }
+        if kind == "rep" {
+            closedReport = ((dict["m"] as? String) ?? "") + " (" + sceneLog.trimmingCharacters(in: .whitespaces) + ")"
+            closedReportTime = CACurrentMediaTime()
+            return
+        }
         if kind == "log" {
             lastLog = (dict["m"] as? String) ?? ""
             return

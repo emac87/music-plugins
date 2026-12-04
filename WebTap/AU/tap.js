@@ -14,7 +14,7 @@
   var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tap;
   var TESTING = typeof module !== 'undefined' && module.exports;
   if (!handler && !TESTING) return;
-  function post(m) { try { handler.postMessage(m); } catch (e) {} }
+  function post(m) { try { if (m.t === 'pcm') window.__webtapSent = (window.__webtapSent || 0) + 1; handler.postMessage(m); } catch (e) {} }
   function log(s) { post({ t: 'log', m: String(s) }); }
 
   // ---------- fragmented MP4 reading (used for streamed players) ----------
@@ -171,41 +171,80 @@
       document.hasFocus = function () { return true; };
     } catch (e) {}
     function swallow(e) { e.stopImmediatePropagation(); }
+    // The page is never told it went out of sight, but the plugin's own bookkeeping is.
+    function sight(e) {
+      swallow(e);
+      try { if (realHidden && window.__webtapWindowMoved) window.__webtapWindowMoved(!!realHidden.get.call(document)); } catch (x) {}
+    }
     ['visibilitychange', 'webkitvisibilitychange'].forEach(function (ev) {
-      document.addEventListener(ev, swallow, true);
+      document.addEventListener(ev, sight, true);
       window.addEventListener(ev, swallow, true);
     });
     window.addEventListener('blur', function (e) { if (e.target === window || e.target === document) swallow(e); }, true);
-    var retries = 0, retryWindow = 0;
-    var movedAt = 0, lastPause = null;
+    // What the plugin last said about its window, and a record of what happened while it was closed
+    // (shown in the status line when the window comes back, so problems can be read off the phone).
+    var closed = false, movedAt = 0, lastPause = null, stuck = [], lastBeat = Date.now();
+    var rep = null;
     function restart(el) {
-      try { if (el.paused && !el.ended) { var r = nativePlay.call(el); if (r && r.catch) r.catch(function () {}); } } catch (x) {}
+      try {
+        if (el.paused && !el.ended) {
+          if (rep) rep.tries++;
+          var r = nativePlay.call(el);
+          if (r && r.catch) r.catch(function (e) { if (rep) rep.refused = (e && e.name) || 'refused'; });
+        }
+      } catch (x) {}
     }
-    // The plugin calls this when its window opens or closes. Moving the browser between windows can make iOS
-    // pause the player for a moment; anything paused by that (not by a touch) is started again.
-    window.__webtapWindowMoved = function () {
-      movedAt = Date.now();
-      // A pause that landed just before this call was caused by the move, even if the page was touched a moment ago
-      // (picking a video and then closing the window is a touch followed by a move).
-      if (lastPause && movedAt - lastPause.t < (lastPause.touched ? 1000 : 2500)) restart(lastPause.el);
+    function hold(el) { if (stuck.indexOf(el) < 0) stuck.push(el); }
+    // The plugin calls this when its window opens (false) or closes (true). iOS may pause a video player whose
+    // page is off screen; anything paused that way (not by a touch) is started again, and kept going while closed.
+    window.__webtapWindowMoved = function (isClosed) {
+      var now = Date.now();
+      if (isClosed && !closed) rep = { t0: now, frozen: 0, pauses: 0, tries: 0, refused: '', sent0: window.__webtapSent || 0 };
+      if (!isClosed && closed && rep) {
+        var secs = Math.round((now - rep.t0) / 1000), sent = (window.__webtapSent || 0) - rep.sent0;
+        post({ t: 'rep', m: 'While closed ' + secs + ' s: ' +
+          (rep.frozen > 1500 ? 'page frozen ' + Math.round(rep.frozen / 1000) + ' s' : 'page kept running') +
+          ', paused by iOS ' + rep.pauses + 'x, restarts ' + rep.tries + (rep.refused ? ' (refused: ' + rep.refused + ')' : '') +
+          ', sound blocks sent ' + sent });
+        rep = null;
+      }
+      closed = !!isClosed;
+      movedAt = now;
+      if (lastPause && now - lastPause.t < (lastPause.touched ? 1000 : 2500)) { hold(lastPause.el); restart(lastPause.el); }
       try { if (window.__webtapResumeAudio) window.__webtapResumeAudio(); } catch (x) {}
     };
     document.addEventListener('pause', function (e) {
       var el = e.target;
-      var reallyHidden = false;
-      try { reallyHidden = !!(realHidden && realHidden.get.call(document)); } catch (x) {}
       if (!el || el.ended) return;
-      var touched = Date.now() - lastGesture < 1500;
-      var moving = Date.now() - movedAt < 2500;
-      lastPause = { el: el, t: Date.now(), touched: touched };
-      // A touch means the user paused it, unless the window has just moved and the touch came before the move.
-      if (touched && !(moving && lastGesture < movedAt)) return;
-      if (!reallyHidden && !moving) return;
       var now = Date.now();
-      if (now - retryWindow > 10000) { retryWindow = now; retries = 0; }
-      if (++retries > 5) return;
+      var touched = now - lastGesture < 1500;
+      var moving = now - movedAt < 2500;
+      lastPause = { el: el, t: now, touched: touched };
+      if (closed) {                       // nobody can touch the page while the window is closed
+        if (rep) rep.pauses++;
+        hold(el);
+        setTimeout(function () { restart(el); }, 150);
+        return;
+      }
+      // Window open: a touch means the user paused it, unless the window has only just come back.
+      if (touched && !(moving && lastGesture < movedAt)) return;
+      if (!moving) return;
+      hold(el);
       setTimeout(function () { restart(el); }, 150);
     }, true);
+    document.addEventListener('play', function (e) { var i = stuck.indexOf(e.target); if (i >= 0 && !closed) stuck.splice(i, 1); }, true);
+    // Once a second: notice if the page was frozen, and keep trying to restart players iOS paused.
+    setInterval(function () {
+      var now = Date.now(), gap = now - lastBeat;
+      lastBeat = now;
+      if (rep && gap > 3500) rep.frozen += gap;
+      if (!closed && now - movedAt > 3000) { stuck.length = 0; return; }
+      for (var i = stuck.length - 1; i >= 0; i--) {
+        var el = stuck[i];
+        if (!el.isConnected || el.ended) { stuck.splice(i, 1); continue; }
+        if (el.paused) restart(el);
+      }
+    }, 1000);
   })();
 
   // YouTube's own video ads cannot be blocked like ordinary ads (they come from the same place as the video),
@@ -272,6 +311,15 @@
       if (t.quiet < 8) post({ t: 'pcm', id: t.id, sr: ctx.sampleRate, d: toBase64(out) });
     };
     origConnect.call(node, ctx.destination);
+    // iOS freezes a page that is off screen unless it is playing sound out loud. The tapped sound never reaches the
+    // speaker, so a tone far too quiet and too low to hear is played instead; it keeps the page running with the
+    // plugin window closed.
+    try {
+      var hum = ctx.createOscillator(), level = ctx.createGain();
+      hum.frequency.value = 20; level.gain.value = 0.00003;
+      origConnect.call(hum, level); origConnect.call(level, ctx.destination);
+      hum.start();
+    } catch (x) {}
     taps.set(ctx, t);
     return t;
   }
@@ -401,6 +449,11 @@
       set: function (v) { if (this.__webtapTapped) this.__webtapMuted = !!v; else mutedSet.call(this, v); }
     });
   })();
+  // Test aid: an address ending in #webtap-unmute keeps the page's players unmuted (YouTube starts muted when nobody taps).
+  if (/webtap-unmute/.test(location.hash)) setInterval(function () {
+    var v = document.querySelectorAll('video,audio');
+    for (var i = 0; i < v.length; i++) { try { v[i].muted = false; } catch (x) {} }
+  }, 500);
   function silence(el) {
     if (el.__webtapTapped || !mutedSet) return;
     el.__webtapMuted = mutedGet.call(el);
