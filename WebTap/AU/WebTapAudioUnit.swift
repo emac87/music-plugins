@@ -22,7 +22,10 @@ public final class WebTapAudioUnit: AUAudioUnit {
         core.setHostSampleRate(48000)
         // Start the browser straight away so sound can flow even before the plugin window is opened.
         let core = self.core
-        DispatchQueue.main.async { core.ensureWebView() }
+        DispatchQueue.main.async {
+            core.ensureWebView()
+            if core.webView?.window == nil { core.park() }
+        }
     }
 
     deinit {

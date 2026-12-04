@@ -3,6 +3,15 @@ import AudioToolbox
 import UIKit
 import WebKit
 
+/// A plain view that reports when it joins or leaves a window (the plugin window opening and closing).
+final class HolderView: UIView {
+    var onWindowChange: ((UIWindow?) -> Void)?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?(window)
+    }
+}
+
 /// The plugin's window in the DAW: an address bar, a status line, and the browser.
 public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextFieldDelegate {
     private var audioUnit: WebTapAudioUnit?
@@ -12,7 +21,8 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
     private let addressField = UITextField()
     private let statusLabel = UILabel()
     private let sourcePicker = UISegmentedControl(items: ["Page", "Broadcast"])
-    private let webHolder = UIView()
+    private let webHolder = HolderView()
+    private let shieldButton = UIButton(type: .system)
     private var timer: Timer?
     private var attached = false
 
@@ -33,6 +43,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         style(backButton, "chevron.left", #selector(goBack))
         style(homeButton, "house", #selector(goHome))
         style(reloadButton, "arrow.clockwise", #selector(reload))
+        style(shieldButton, "shield.lefthalf.filled", #selector(toggleAds))
 
         addressField.placeholder = "Search or type an address"
         addressField.attributedPlaceholder = NSAttributedString(string: "Search or type an address",
@@ -51,7 +62,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         addressField.delegate = self
         addressField.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
-        let bar = UIStackView(arrangedSubviews: [backButton, homeButton, addressField, reloadButton])
+        let bar = UIStackView(arrangedSubviews: [backButton, homeButton, addressField, shieldButton, reloadButton])
         bar.axis = .horizontal
         bar.spacing = 4
         bar.alignment = .center
@@ -69,6 +80,18 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         statusLabel.text = "Starting…"
 
         webHolder.backgroundColor = ink
+        webHolder.onWindowChange = { [weak self] window in
+            guard let self = self else { return }
+            if let window = window {
+                self.audioUnit?.core.lastScene = window.windowScene
+                self.attachIfReady()
+            } else {
+                // The plugin window closed: keep the page alive off screen so the sound carries on.
+                self.attached = false
+                let core = self.audioUnit?.core
+                DispatchQueue.main.async { if self.webHolder.window == nil { core?.park() } }
+            }
+        }
 
         let stack = UIStackView(arrangedSubviews: [bar, sourcePicker, statusLabel, webHolder])
         stack.axis = .vertical
@@ -94,7 +117,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
 
     /// Puts the plugin's browser into this window once both the window and the plugin exist.
     private func attachIfReady() {
-        guard isViewLoaded, !attached, let core = audioUnit?.core else { return }
+        guard isViewLoaded, !attached, webHolder.window != nil, let core = audioUnit?.core else { return }
         attached = true
         let web = core.ensureWebView()
         web.removeFromSuperview()
@@ -106,6 +129,7 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
             web.leadingAnchor.constraint(equalTo: webHolder.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: webHolder.trailingAnchor),
         ])
+        core.unpark()
         core.onChange = { [weak self] in self?.refreshBar() }
         refreshBar()
         timer?.invalidate()
@@ -119,6 +143,8 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
         if !addressField.isFirstResponder { addressField.text = core.displayAddress }
         backButton.isEnabled = core.webView?.canGoBack ?? false
         sourcePicker.selectedSegmentIndex = core.broadcastMode ? 1 : 0
+        shieldButton.setImage(UIImage(systemName: core.adBlockOn ? "shield.lefthalf.filled" : "shield.slash"), for: .normal)
+        shieldButton.tintColor = core.adBlockOn ? accent : UIColor(white: 0.55, alpha: 1)
     }
 
     private func refreshStatus() {
@@ -150,6 +176,11 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
     }
 
     @objc private func sourceChanged() { audioUnit?.core.setBroadcastMode(sourcePicker.selectedSegmentIndex == 1) }
+    @objc private func toggleAds() {
+        guard let core = audioUnit?.core else { return }
+        core.setAdBlock(!core.adBlockOn)
+        refreshBar()
+    }
     @objc private func goBack() { audioUnit?.core.webView?.goBack() }
     @objc private func goHome() { audioUnit?.core.load(WebTapCore.startAddress) }
     @objc private func reload() { audioUnit?.core.webView?.reload() }

@@ -152,6 +152,64 @@
 
   // Ask iOS to let this page's audio mix with the DAW instead of interrupting it.
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {}
+
+  // Keep playing when the plugin window is closed: the page is told it is always on screen,
+  // and a player that iOS pauses for being out of sight is started again.
+  var nativePlay = HTMLMediaElement.prototype.play;
+  var lastGesture = 0;
+  ['touchend', 'click', 'keydown'].forEach(function (ev) {
+    document.addEventListener(ev, function () { lastGesture = Date.now(); }, true);
+  });
+  (function stayAwake() {
+    var realHidden = null;
+    try {
+      realHidden = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+      Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
+      Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function () { return false; } });
+      Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: function () { return 'visible'; } });
+      document.hasFocus = function () { return true; };
+    } catch (e) {}
+    function swallow(e) { e.stopImmediatePropagation(); }
+    ['visibilitychange', 'webkitvisibilitychange'].forEach(function (ev) {
+      document.addEventListener(ev, swallow, true);
+      window.addEventListener(ev, swallow, true);
+    });
+    window.addEventListener('blur', function (e) { if (e.target === window || e.target === document) swallow(e); }, true);
+    var retries = 0, retryWindow = 0;
+    document.addEventListener('pause', function (e) {
+      var el = e.target;
+      var reallyHidden = false;
+      try { reallyHidden = !!(realHidden && realHidden.get.call(document)); } catch (x) {}
+      if (!reallyHidden || !el || el.ended || Date.now() - lastGesture < 1500) return;
+      var now = Date.now();
+      if (now - retryWindow > 10000) { retryWindow = now; retries = 0; }
+      if (++retries > 5) return;
+      setTimeout(function () { try { if (el.paused && !el.ended) { var r = nativePlay.call(el); if (r && r.catch) r.catch(function () {}); } } catch (x) {} }, 150);
+    }, true);
+  })();
+
+  // YouTube's own video ads cannot be blocked like ordinary ads (they come from the same place as the video),
+  // so when one is showing: keep it out of the DAW, press Skip as soon as it appears, and hurry it along.
+  if (window.__webtapAds && /(^|\.)youtube\.com$/.test(location.hostname)) {
+    var wasAd = false;
+    setInterval(function () {
+      try {
+        var player = document.querySelector('.html5-video-player, #movie_player');
+        var video = document.querySelector('video');
+        var ad = !!(player && player.classList.contains('ad-showing'));
+        window.__webtapAdNow = ad;
+        if (ad) {
+          var skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-container button');
+          if (skip) skip.click();
+          if (video && isFinite(video.duration) && video.duration > 0 && video.playbackRate < 8) video.playbackRate = 16;
+        } else if (wasAd && video && video.playbackRate > 2) {
+          video.playbackRate = 1;
+        }
+        wasAd = ad;
+      } catch (e) {}
+    }, 400);
+  }
   if (window.__webtapMode === 'broadcast') return;
 
   var AC = window.AudioContext || window.webkitAudioContext;
@@ -402,6 +460,7 @@
     silence(el);
     if (!P.announced) { P.announced = true; log('Player found: stream (decoding it for the DAW)'); }
     if (el.paused || el.seeking || el.readyState < 3) return;
+    if (window.__webtapAdNow || el.playbackRate > 2) { P.pos = null; return; }   // an ad is being hurried past: send nothing
     var now = el.currentTime, target = now + 0.15;
     if (P.pos === null || P.pos < now - 0.12 || P.pos > now + 0.8) P.seekTo(now);
     // Keep about a second decoded ahead.

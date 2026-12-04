@@ -21,6 +21,7 @@
 <button id="tone">Play test tone (Web Audio)</button>
 <button id="media">Play test beeps (audio player)</button>
 <button id="stream">Play test stream (the way YouTube plays)</button>
+<button id="ads">Check the ad blocker</button>
 
 <h2>Sites to try</h2>
 <a class="link" href="https://m.youtube.com">YouTube</a>
@@ -111,7 +112,17 @@ function streamOff() {
 }
 document.getElementById('stream').onclick = function () { if (sEl) streamOff(); else streamOn(); };
 
+// Asks for a well-known ad script. The ad blocker (shield button) should stop the request.
+function adCheck() {
+  state.textContent = 'Checking the ad blocker...';
+  fetch('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', { mode: 'no-cors', cache: 'no-store' })
+    .then(function () { state.textContent = 'Ad blocker: an ad request got through (shield off, or still loading)'; })
+    .catch(function () { state.textContent = 'Ad blocker: working, the ad request was blocked'; });
+}
+document.getElementById('ads').onclick = adCheck;
+
 var AUTO = '__AUTO__';
+if (AUTO === 'ads') setTimeout(adCheck, 2500);
 if (AUTO === 'stream') setTimeout(streamOn, 600);
 if (AUTO === 'tone') setTimeout(toneOn, 600);
 if (AUTO === 'media') setTimeout(mediaOn, 600);

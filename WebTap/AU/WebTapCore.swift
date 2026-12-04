@@ -1,6 +1,7 @@
 import Foundation
 import WebKit
 import QuartzCore
+import UIKit
 
 /// The heart of Web Tap: owns the hidden-or-visible web browser and the pipe that carries
 /// the page's sound to the audio thread. One per plugin instance.
@@ -19,6 +20,15 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     private(set) var broadcastMode = false
     private var lastBroadcastPos: UInt32 = 0
     private var lastBroadcastChange: CFTimeInterval = 0
+
+    /// Ad blocker on or off (remembered on this device).
+    private(set) var adBlockOn: Bool = (UserDefaults.standard.object(forKey: "webtap.adblock") as? Bool) ?? true
+    private var adRules: WKContentRuleList?
+    private var adRulesRequested = false
+
+    /// Where the browser lives while the plugin window is closed, so iOS keeps treating the page as on screen.
+    private var keeperWindow: UIWindow?
+    var lastScene: UIWindowScene?
 
     private(set) var webView: WKWebView?
     private(set) var hostSampleRate: Double = 48000
@@ -80,11 +90,74 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         onChange?()
     }
 
+    // MARK: Staying alive with the window closed
+
+    /// Moves the browser into the plugin's own off-screen window. Call when the plugin window goes away.
+    func park() {
+        guard let wv = webView, wv.window == nil || wv.window !== keeperWindow else { return }
+        if keeperWindow == nil {
+            let frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+            let window: UIWindow
+            if let scene = lastScene { window = UIWindow(windowScene: scene); window.frame = frame } else { window = UIWindow(frame: frame) }
+            window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+            window.isUserInteractionEnabled = false
+            window.rootViewController = UIViewController()
+            keeperWindow = window
+        }
+        guard let keeper = keeperWindow, let host = keeper.rootViewController?.view else { return }
+        keeper.isHidden = false
+        wv.removeFromSuperview()
+        wv.translatesAutoresizingMaskIntoConstraints = true
+        wv.frame = host.bounds
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(wv)
+    }
+
+    /// Call after the browser has been put back into the plugin window.
+    func unpark() { keeperWindow?.isHidden = true }
+
+    // MARK: Ad blocker
+
+    func setAdBlock(_ on: Bool) {
+        guard on != adBlockOn else { return }
+        adBlockOn = on
+        UserDefaults.standard.set(on, forKey: "webtap.adblock")
+        installScript()
+        applyAdBlock()
+        if let wv = webView, wv.url != nil, wv.url?.host != "webtap.invalid" { wv.reload() }
+        onChange?()
+    }
+
+    private func applyAdBlock() {
+        guard let content = webView?.configuration.userContentController else { return }
+        content.removeAllContentRuleLists()
+        if adBlockOn, let rules = adRules { content.add(rules) }
+    }
+
+    private func prepareAdBlock() {
+        guard !adRulesRequested else { applyAdBlock(); return }
+        adRulesRequested = true
+        guard let store = WKContentRuleListStore.default() else { return }
+        let id = AdRules.identifier
+        store.lookUpContentRuleList(forIdentifier: id) { [weak self] list, _ in
+            if let list = list {
+                DispatchQueue.main.async { self?.adRules = list; self?.applyAdBlock() }
+                return
+            }
+            store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: AdRules.json()) { list, error in
+                DispatchQueue.main.async {
+                    if let list = list { self?.adRules = list; self?.applyAdBlock() }
+                    else { self?.lastLog = "Ad blocker could not start: " + (error?.localizedDescription ?? "unknown reason") }
+                }
+            }
+        }
+    }
+
     private func installScript() {
         guard let content = webView?.configuration.userContentController else { return }
         content.removeAllUserScripts()
         let bundle = Bundle(for: WebTapCore.self)
-        var js = "window.__webtapSR=\(Int(hostSampleRate));window.__webtapMode='\(broadcastMode ? "broadcast" : "page")';\n"
+        var js = "window.__webtapSR=\(Int(hostSampleRate));window.__webtapMode='\(broadcastMode ? "broadcast" : "page")';window.__webtapAds=\(adBlockOn ? "true" : "false");\n"
         if let url = bundle.url(forResource: "tap", withExtension: "js"), let text = try? String(contentsOf: url, encoding: .utf8) {
             js += text
         } else {
@@ -119,6 +192,7 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         #endif
         webView = wv
         installScript()
+        prepareAdBlock()
         if let address = pendingAddress {
             pendingAddress = nil
             load(address)

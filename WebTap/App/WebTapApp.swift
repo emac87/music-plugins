@@ -22,6 +22,7 @@ final class MiniHost: ObservableObject {
     @Published var pluginController: UIViewController?
     @Published var status = "Loading the plugin…"
     @Published var level: Float = 0
+    @Published var pluginHidden = false
 
     private let engine = AVAudioEngine()
     private var unit: AVAudioUnit?
@@ -95,6 +96,9 @@ final class MiniHost: ObservableObject {
             state["webtap.url"] = UserDefaults.standard.string(forKey: "autourl") ?? ("webtap://start?auto=" + auto)
             unit.auAudioUnit.fullState = state
         }
+        if UserDefaults.standard.bool(forKey: "autohide") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in self?.pluginHidden = true }
+        }
         unit.auAudioUnit.requestViewController { [weak self] controller in
             DispatchQueue.main.async { self?.pluginController = controller }
         }
@@ -128,7 +132,12 @@ struct HostScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("WEB TAP  ·  test host").font(.system(size: 13, weight: .heavy)).foregroundColor(Color(red: 0.37, green: 0.83, blue: 1))
+                HStack {
+                    Text("WEB TAP  ·  test host").font(.system(size: 13, weight: .heavy)).foregroundColor(Color(red: 0.37, green: 0.83, blue: 1))
+                    Spacer()
+                    Button(host.pluginHidden ? "Show plugin window" : "Hide plugin window") { host.pluginHidden.toggle() }
+                        .font(.system(size: 12, weight: .semibold))
+                }
                 Text(host.level > 0.0005
                      ? String(format: "Host is hearing the plugin: level %.2f", host.level)
                      : "Host hears silence  ·  " + host.status)
@@ -149,8 +158,13 @@ struct HostScreen: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color(red: 0.03, green: 0.04, blue: 0.06))
-            if let controller = host.pluginController {
+            if let controller = host.pluginController, !host.pluginHidden {
                 PluginView(controller: controller)
+            } else if host.pluginController != nil {
+                Spacer()
+                Text("Plugin window is hidden.\nThe level bar above shows whether its sound carries on.")
+                    .multilineTextAlignment(.center).foregroundColor(.white.opacity(0.7)).padding()
+                Spacer()
             } else {
                 Spacer()
                 Text(host.status).foregroundColor(.white.opacity(0.7))
