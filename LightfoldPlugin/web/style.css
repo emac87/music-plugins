@@ -92,4 +92,4 @@ body.present{background:#000}
 body.present header,body.present aside,body.present #over,body.present #toast,body.present #presets{display:none!important}
 body.present main{display:block}
 body.present #stage{position:fixed;inset:0;background:#000}
-body.present #view{position:fixed;inset:0;width:100vw!important;height:100vh!important;box-shadow:none}
+body.present #view{position:fixed;inset:0;width:100vw!important;height:100vh!important;box-shadow:none;object-fit:contain}
