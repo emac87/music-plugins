@@ -1,4 +1,4 @@
-import { Renderer, evalWarp, resampleGrid, hex } from './gl.js';
+import { Renderer, evalWarp, resampleGrid, hex, primGeo, packGeo, unpackGeo, loadModelFile, project, startCam, affCam, fitFlat, solveCam, camCentre, hull } from './gl.js';
 import { VIS, visById } from './visuals.js';
 import { Audio, Midi, Store } from './io.js';
 import { SHOWS, LOOKS } from './presets.js';
@@ -73,12 +73,65 @@ function newSurface(kind = 'quad') {
   if (kind === 'outline') { s.kind = 'outline'; s.line = defLine(); s.pts = [[.3 + o, .75], [.3 + o, .42], [.5 + o, .24], [.7 + o, .42], [.7 + o, .75]]; }
   return s;
 }
+// ---------- 3D objects (a real 3D shape placed by a solved camera) ----------
+// s.model = { type: box | cyl | sphere | file, dims, data (a loaded file's shape), view: starting turn/tilt/size,
+//             aff: flat move/turn/resize done by dragging, pins: { point number: [x, y] where it sits on the real thing } }
+const m3RT = new Map();
+function newModel(type, data, name) {
+  const s = newSurface('quad'); s.kind = 'model'; s.mask = null;
+  s.name = (name || ({ box: 'Box', cyl: 'Cylinder', sphere: 'Sphere' })[type]) + ' 3D ' + (state.surfaces.filter(q => q.kind === 'model').length + 1);
+  s.model = { type, dims: [1, 1, 1], data: data || null, view: { yaw: .65, pitch: .45, size: 1 }, aff: [1, 0, 0, 0, 1, 0], pins: {} };
+  m3(s); return s;
+}
+// Works out (and remembers) the shape and the camera of a 3D object, and where its pin points land in the picture.
+function m3(s) {
+  const M = s.model, asp = state.out.h / state.out.w; let r = m3RT.get(s.id); if (!r) { r = {}; m3RT.set(s.id, r); }
+  const gk = M.type + ':' + M.dims.join() + ':' + (M.data ? M.data.v.length : 0);
+  if (r.gk !== gk) { r.geo = M.type === 'file' ? unpackGeo(M.data) : primGeo(M.type, M.dims); r.gk = gk; r.key = s.id + gk; r.ck = null; }
+  const ck = JSON.stringify([M.view, M.aff, M.pins, asp]);
+  if (r.ck !== ck) {
+    const keys = r.geo.keys, base = affCam(M.aff, startCam(M.view, asp)), ids = Object.keys(M.pins).map(Number).filter(i => keys[i]);
+    let P = ids.length >= 6 ? solveCam(ids.map(i => keys[i]), ids.map(i => M.pins[i]), asp) : null;
+    r.solved = !!P;
+    if (!P) P = affCam(fitFlat(ids.map(i => project(base, keys[i])), ids.map(i => M.pins[i]), asp), base);   // fewer than 6 pins: slide, turn and resize the starting view to meet them
+    r.P = P; r.ck = ck; r.pinned = ids.length;
+    s.pts = keys.map((k, i) => M.pins[i] ? [M.pins[i][0], M.pins[i][1]] : project(P, k).slice(0, 2));
+    const v = r.geo.v, n = v.length / 3, st = Math.max(1, Math.floor(n / 600)), flat = []; let lo = 1e9, hi = -1e9;
+    for (let i = 0; i < n; i += st) { const q = project(P, [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]); if (q[2] < lo) lo = q[2]; if (q[2] > hi) hi = q[2]; if (q[2] > 0) flat.push([q[0], q[1]]); }
+    r.near = lo > 1e-6 ? lo * .8 : Math.max(1e-4, hi * .01); r.far = Math.max(hi * 1.2, r.near * 2); r.hull = hull(flat);
+    r.where = null; if (r.solved) { const c = camCentre(P); if (c) r.where = c; }
+  }
+  return r;
+}
+// A flat move, turn or resize of a whole 3D object: f takes a picture point to its new place.
+function m3Shift(s, f) {
+  const M = s.model, o = f([0, 0]), x = f([1, 0]), y = f([0, 1]), T = [x[0] - o[0], y[0] - o[0], o[0], x[1] - o[1], y[1] - o[1], o[1]], a = M.aff;
+  M.aff = [T[0] * a[0] + T[1] * a[3], T[0] * a[1] + T[1] * a[4], T[0] * a[2] + T[1] * a[5] + T[2], T[3] * a[0] + T[4] * a[3], T[3] * a[1] + T[4] * a[4], T[3] * a[2] + T[4] * a[5] + T[5]];
+  for (const k in M.pins) M.pins[k] = f(M.pins[k]);
+  m3(s);
+}
+// Moves every point of a shape (and of the faces linked to it) by a picture offset.
+function shiftAll(s, dx, dy) {
+  if (s.kind === 'model') return m3Shift(s, p => [p[0] + dx, p[1] + dy]);
+  for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]);
+}
+function pickModel() {
+  const inp = h('input', { type: 'file', accept: '.obj,.glb' });
+  inp.addEventListener('change', async () => {
+    const f = inp.files[0]; if (!f) return;
+    try { const g = await loadModelFile(f), s = newModel('file', packGeo(g), f.name.replace(/\.[^.]+$/, '').slice(0, 18)); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); toast(f.name + ': ' + g.v.length / 3 + ' points. Turn it to match, then pin its dots onto the real thing.'); }
+    catch (e) { toast(e.message || 'That file could not be read.'); }
+  });
+  inp.click();
+}
+
 // A box (3D object): three ordinary surfaces, one per face the projector can see, that share their corners.
 // Each face is a flat picture seen at an angle, which is exactly what a quad surface draws, so every face fits the real box.
 const mates = s => s && s.box ? state.surfaces.filter(q => q.box && q.box.id === s.box.id) : s ? [s] : [];
 const samePt = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
 // Moves one corner; the faces next to it that share that corner follow.
 function movePt(s, i, np) {
+  if (s.kind === 'model') { s.model.pins[i] = [np[0], np[1]]; m3(s); return; }
   const old = s.pts[i];
   for (const q of mates(s)) q.pts.forEach((p, j) => { if (q !== s && samePt(p, old)) q.pts[j] = [np[0], np[1]]; });
   s.pts[i] = [np[0], np[1]];
@@ -299,7 +352,7 @@ function frame(now) {
     if (!s.visible || s.opacity <= .001) continue;
     if (s.kind === 'outline') { lines.push(s); continue; }
     const t = state.test ? { tex: R.testTex(), fit: NOFIT } : sourceTex(s, dt);
-    if (t) R.drawSurface(s, t.tex, t.fit, state.master, maskFor(s), state.test ? plain(s) : effects(s, t));
+    if (t) { const e = state.test ? plain(s) : effects(s, t); if (s.kind === 'model') e.m3 = m3(s); R.drawSurface(s, t.tex, t.fit, state.master, s.kind === 'model' ? null : maskFor(s), e); }
   }
   if (lines.length) drawOutlines(lines);
   mirror(); if (!OUTPUT) drawOverlay();
@@ -578,13 +631,20 @@ async function importProject(file) {
 }
 
 // ---------- left panel ----------
+// Asks which 3D object to add.
+function add3D() {
+  const put = type => { close(); if (type === 'file') return pickModel(); const s = newModel(type); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); toast('Turn it to match the real thing, then drag its dots onto the same spots there'); };
+  const box = h('div', { class: 'ask' }, h('div', { class: 'box' }, h('p', {}, 'Which 3D object?'),
+    h('div', { class: 'btns' }, btn('Box', () => put('box')), btn('Cylinder', () => put('cyl')), btn('Sphere', () => put('sphere')), btn('Model file (.obj, .glb)', () => put('file')), btn('Cancel', () => close()))));
+  const close = () => box.remove(); document.body.appendChild(box);
+}
 function renderLeft() {
   const L = $('left'), list = [...state.surfaces].reverse();
   const move = (s, d) => { const i = state.surfaces.indexOf(s), j = i + d; if (j < 0 || j >= state.surfaces.length) return; state.surfaces.splice(i, 1); state.surfaces.splice(j, 0, s); renderLeft(); save(); };
   const add = kind => { const s = newSurface(kind); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); };
   fill(L,
     h('h3', {}, 'Surfaces'),
-    h('div', { class: 'btns' }, btn('+ Quad', () => add('quad')), btn('+ Triangle', () => add('tri')), btn('+ Circle', () => add('circle')), btn('+ Shape', () => add('free')), btn('+ Outline', () => add('outline')), btn('+ Box (3D)', () => { const f = newBox(); state.surfaces.push(...f); sel = f[0].id; selPt = null; renderAll(); save(); toast('Box added: drag its 7 corners onto the corners of the real box'); })),
+    h('div', { class: 'btns' }, btn('+ Quad', () => add('quad')), btn('+ Triangle', () => add('tri')), btn('+ Circle', () => add('circle')), btn('+ Shape', () => add('free')), btn('+ Outline', () => add('outline')), btn('+ 3D object', add3D), btn('+ Box (3D)', () => { const f = newBox(); state.surfaces.push(...f); sel = f[0].id; selPt = null; renderAll(); save(); toast('Box added: drag its 7 corners onto the corners of the real box'); })),
     list.length ? list.map(s => h('div', { class: 'item' + (s.id === sel ? ' sel' : ''), onclick: () => { sel = s.id; selPt = null; renderAll(); } },
       h('input', { type: 'checkbox', checked: s.visible, title: 'Show or hide', onclick: e => e.stopPropagation(), onchange: e => { s.visible = e.target.checked; save(); } }),
       h('span', { class: 'grow' }, s.name),
@@ -615,6 +675,22 @@ function renderLeft() {
 }
 
 // ---------- right panel ----------
+// The panel part for a 3D object: its shape, its starting view, and the pins that line it up.
+function model3UI(s) {
+  const M = s.model, r = m3(s), re = () => { m3(s); save(); }, n = r.pinned;
+  const dim = (label, k) => h('label', { class: 'row tight' }, label, num(M.dims[k], v => { M.dims[k] = Math.max(.01, v); re(); renderRight(); }, { step: .1, min: .01 }));
+  let where = '';
+  if (r.where) { const c = r.where, d = Math.hypot(c[0], c[1], c[2]); where = 'Projector worked out: about ' + d.toFixed(1) + ' object-widths away, ' + (Math.abs(c[1]) < d * .15 ? 'level with it' : c[1] > 0 ? 'above it' : 'below it') + '.'; }
+  return [h('h3', {}, '3D object'),
+    h('p', { class: 'hint' }, n >= 6 ? (r.solved ? 'Lined up from ' + n + ' pinned dots. ' + where + ' Pin more dots, or nudge them, to tighten the fit.' : n + ' dots pinned, but they do not agree with each other yet. Check each orange dot sits on the right spot of the real thing.')
+      : 'Step 1: turn and tilt it until you see the same sides the projector sees. Step 2: drag its dots onto the same spots on the real thing (orange = pinned). ' + n + ' of 6 pinned; from 6 on, Lightfold works out where the projector is and the fit becomes exact.'),
+    M.type === 'file' ? null : h('div', { class: 'btns' }, dim('Wide', 0), dim('High', 1), dim('Deep', 2)),
+    slider('Turn', M.view, 'yaw', -3.15, 3.15, .01, { on: re }), slider('Tilt', M.view, 'pitch', -1.57, 1.57, .01, { on: re }), slider('Start size', M.view, 'size', .2, 3, .01, { on: re }),
+    h('div', { class: 'btns' },
+      btn('Unpin this dot', () => { if (selPt == null || !M.pins[selPt]) return toast('Tap an orange dot first'); delete M.pins[selPt]; re(); renderRight(); }),
+      btn('Unpin all', () => { M.pins = {}; re(); renderRight(); }),
+      btn('Reset view', () => { M.pins = {}; M.aff = [1, 0, 0, 0, 1, 0]; M.view = { yaw: .65, pitch: .45, size: 1 }; re(); renderRight(); }))];
+}
 function renderRight() {
   const Rp = $('right'), s = selS();
   if (!s) { Rp.replaceChildren(h('p', { class: 'hint' }, 'Select a surface to change what it shows and how it is warped.')); return; }
@@ -657,6 +733,7 @@ function renderRight() {
   const dims = [1, 2, 3, 4, 5, 6, 8];
   fill(Rp,
     h('input', { class: 'title', value: s.name, onchange: e => { s.name = e.target.value; renderLeft(); save(); } }),
+    s.kind === 'model' ? model3UI(s) : null,
     s.box ? [h('h3', {}, 'Box (3D object)'),
       h('p', { class: 'hint' }, 'This is one face of a box. Drag the corners onto the real box: corners shared with the next face move together. Tap another face in the preview to set what it shows.'),
       h('div', { class: 'btns' },
@@ -670,7 +747,7 @@ function renderRight() {
     slider('Opacity', s, 'opacity', 0, 1, .01, { midi: { k: 'op', id: s.id } }),
     select('Blend', s.blend, [['normal', 'Normal'], ['add', 'Add (brighten)'], ['screen', 'Screen'], ['multiply', 'Multiply']], v => { s.blend = v; save(); }),
     fxUI,
-    h('h3', {}, 'Warp'),
+    s.kind === 'model' ? null : [h('h3', {}, 'Warp'),
     h('p', { class: 'hint' }, 'Drag the dots on the stage. Arrow keys nudge the selected dot. More points bend it around curves.'),
     h('div', { class: 'row' }, h('span', { class: 'lab' }, 'Points'),
       h('select', { onchange: e => { resampleGrid(s, +e.target.value, s.rows); selPt = null; save(); } }, dims.map(n => h('option', { value: n, selected: n === s.cols }, n + 1 + ' across'))),
@@ -685,13 +762,13 @@ function renderRight() {
     h('div', { class: 'btns' }, btn('Warp point on every panel corner', () => { resampleGrid(s, Math.min(8, s.grid.cols), Math.min(8, s.grid.rows)); selPt = null; renderRight(); save(); })),
     h('h3', {}, 'Mask'),
     h('div', { class: 'btns' }, btn('None', () => shape(null), s.mask ? '' : 'on'), btn('Triangle', () => shape('tri')), btn('Circle', () => shape('circle')), btn('Free shape', () => shape('free'))),
-    s.mask ? [maskEditor(s), slider('Soft edge', s, 'feather', 0, 1, .01)] : null,
+    s.mask ? [maskEditor(s), slider('Soft edge', s, 'feather', 0, 1, .01)] : null],
     h('h3', {}, 'Edge blend'),
     h('p', { class: 'hint' }, 'Fades an edge out where two projectors overlap.'),
     slider('Left', s.edge, 'l', 0, .5, .005), slider('Right', s.edge, 'r', 0, .5, .005), slider('Top', s.edge, 't', 0, .5, .005), slider('Bottom', s.edge, 'b', 0, .5, .005), slider('Curve', s.edge, 'gamma', .4, 3, .05),
     h('h3', {}, 'Colour'),
     slider('Brightness', s, 'bri', 0, 2, .01), slider('Contrast', s, 'con', 0, 2, .01), slider('Saturation', s, 'sat', 0, 2, .01),
-    h('div', { class: 'btns' }, btn('Duplicate', () => { const d = clone(s); d.id = uid(); delete d.box; d.name = s.name + ' copy'; d.pts = d.pts.map(p => [p[0] + .03, p[1] + .03]); state.surfaces.push(d); sel = d.id; renderAll(); save(); }),
+    h('div', { class: 'btns' }, btn('Duplicate', () => { const d = clone(s); d.id = uid(); delete d.box; d.name = s.name + ' copy'; if (d.kind === 'model') { state.surfaces.push(d); m3Shift(d, p => [p[0] + .03, p[1] + .03]); } else { d.pts = d.pts.map(p => [p[0] + .03, p[1] + .03]); state.surfaces.push(d); } sel = d.id; renderAll(); save(); }),
       btn('Delete surface', async () => { if (!await ask('Delete ' + s.name + '?')) return; state.surfaces = state.surfaces.filter(x => x !== s); state.midi = state.midi.filter(m => m.target.id !== s.id); R.drop(s.id); maskRT.delete(s.id); sel = null; renderAll(); save(); }, 'danger')));
 }
 function outlinePanel(Rp, s) {
@@ -745,6 +822,7 @@ function layoutStage() {
 }
 function outline(s) {
   if (s.kind === 'outline') return s.pts;
+  if (s.kind === 'model') return m3(s).hull;
   const pts = [], n = s.cols === 1 && s.rows === 1 ? 1 : 6, nx = s.cols * n, ny = s.rows * n;
   for (let i = 0; i < nx; i++) pts.push(evalWarp(s, i / nx, 0)); for (let j = 0; j < ny; j++) pts.push(evalWarp(s, 1, j / ny));
   for (let i = nx; i > 0; i--) pts.push(evalWarp(s, i / nx, 1)); for (let j = ny; j > 0; j--) pts.push(evalWarp(s, 0, j / ny));
@@ -758,7 +836,7 @@ function drawOverlay() {
     const kin = !on && boxSel && s.box && s.box.id === boxSel;
     x.strokeStyle = on ? '#ffd23f' : kin ? 'rgba(255,210,63,.6)' : 'rgba(255,255,255,.35)'; x.lineWidth = (on ? 2 : 1) * d; x.beginPath();
     outline(s).forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](p[0] * W, p[1] * H)); if (s.kind !== 'outline' || s.line.closed) x.closePath(); x.stroke();
-    if (on) s.pts.forEach((p, i) => { x.fillStyle = i === selPt ? '#ffd23f' : '#fff'; x.strokeStyle = '#000'; x.lineWidth = 1.5 * d; x.beginPath(); x.arc(p[0] * W, p[1] * H, (i === selPt ? 8 : 6) * d, 0, 7); x.fill(); x.stroke(); });
+    if (on) s.pts.forEach((p, i) => { x.fillStyle = i === selPt ? '#ffd23f' : s.kind === 'model' && s.model.pins[i] ? '#ff7a3d' : '#fff'; x.strokeStyle = '#000'; x.lineWidth = 1.5 * d; x.beginPath(); x.arc(p[0] * W, p[1] * H, (i === selPt ? 8 : 6) * d, 0, 7); x.fill(); x.stroke(); });
   }
 }
 const inside = (p, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
@@ -774,7 +852,7 @@ function startPinch() {
   let s = selS();
   if (!s) { s = [...state.surfaces].reverse().find(q => q.visible && hitS(mid, q)); if (s) { sel = s.id; renderAll(); } }
   if (!s) return;
-  selPt = null; drag = null; pinch = { a, b, all: mates(s).map(q => [q, q.pts.map(p => [p[0], p[1]])]) };
+  selPt = null; drag = null; pinch = { a, b, all: mates(s).map(q => [q, q.pts.map(p => [p[0], p[1]])]), m3: s.kind === 'model' ? { aff: [...s.model.aff], pins: clone(s.model.pins) } : null };
 }
 function movePinch() {
   const s = selS(); if (!s || !pinch || fingers.size < 2) return;
@@ -784,7 +862,9 @@ function movePinch() {
   const l0 = Math.hypot(v0[0], v0[1]), l1 = Math.hypot(v1[0], v1[1]); if (l0 < 1 || l1 < 1) return;
   const k = l1 / l0, an = Math.atan2(v1[1], v1[0]) - Math.atan2(v0[1], v0[0]), co = Math.cos(an) * k, si = Math.sin(an) * k;
   const c0 = [(pinch.a[0] + pinch.b[0]) / 2 * W, (pinch.a[1] + pinch.b[1]) / 2 * H], c1 = [(a[0] + b[0]) / 2 * W, (a[1] + b[1]) / 2 * H];
-  for (const [q, pts] of pinch.all) q.pts = pts.map(p => { const x = p[0] * W - c0[0], y = p[1] * H - c0[1]; return [(c1[0] + x * co - y * si) / W, (c1[1] + x * si + y * co) / H]; });
+  const turn = p => { const x = p[0] * W - c0[0], y = p[1] * H - c0[1]; return [(c1[0] + x * co - y * si) / W, (c1[1] + x * si + y * co) / H]; };
+  if (pinch.m3) { s.model.aff = [...pinch.m3.aff]; s.model.pins = clone(pinch.m3.pins); m3Shift(s, turn); return; }
+  for (const [q, pts] of pinch.all) q.pts = pts.map(turn);
 }
 over.addEventListener('pointerdown', e => {
   const [px, py, r] = spos(e), s = selS();
@@ -805,15 +885,15 @@ over.addEventListener('pointermove', e => {
   if (pinch) { movePinch(); return; }
   if (!drag) return; const s = selS(); if (!s) return;
   if (drag.pt != null) movePt(s, drag.pt, [px, py]);
-  else { const dx = px - drag.move[0], dy = py - drag.move[1]; for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]); drag.move = [px, py]; }
+  else { shiftAll(s, px - drag.move[0], py - drag.move[1]); drag.move = [px, py]; }
 });
-const liftFinger = e => { fingers.delete(e.pointerId); if (pinch) { if (fingers.size < 2) { pinch = null; save(); } return; } if (drag) save(); drag = null; };
+const liftFinger = e => { fingers.delete(e.pointerId); if (pinch) { if (fingers.size < 2) { pinch = null; save(); } return; } if (drag) { save(); const s = selS(); if (s && s.kind === 'model') renderRight(); } drag = null; };
 over.addEventListener('pointerup', liftFinger);
 over.addEventListener('pointercancel', liftFinger);
 // Moves the selected point, or the whole selected shape, by output pixels.
 function nudge(dx, dy) {
   const s = selS(); if (!s) return false; dx /= state.out.w; dy /= state.out.h;
-  if (selPt != null && s.pts[selPt]) movePt(s, selPt, [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]); else for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]);
+  if (selPt != null && s.pts[selPt]) movePt(s, selPt, [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]); else shiftAll(s, dx, dy);
   return true;
 }
 // Buttons on the preview: make it fill the screen, and nudge arrows (hold one to keep moving).
@@ -835,7 +915,7 @@ window.addEventListener('keydown', e => {
   const s = selS(), k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (k && s) {
     e.preventDefault(); const m = e.shiftKey ? 10 : 1, dx = k[0] * m / state.out.w, dy = k[1] * m / state.out.h;
-    if (selPt != null) movePt(s, selPt, [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]); else for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]); save();
+    if (selPt != null) movePt(s, selPt, [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]); else shiftAll(s, dx, dy); save();
   } else if (e.key === 'Escape') { closePresets();
   } else if (e.key === 't' || e.key === 'T') { state.test = !state.test; renderTop(); save(); }
 });

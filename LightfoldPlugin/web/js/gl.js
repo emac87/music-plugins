@@ -48,6 +48,203 @@ export function resampleGrid(s, cols, rows) {
 
 export const hex = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 
+// ---------- 3D objects ----------
+// A 3D object is a mesh (corners in 3D, picture coordinates, triangles) plus a camera that says where each
+// 3D point lands in the projector picture. The camera is worked out from points the user pins onto the real thing.
+const enc = ta => { const b = new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return btoa(s); };
+const dec = (str, T) => { const s = atob(str), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return new T(b.buffer); };
+export const packGeo = g => ({ v: enc(g.v), uv: enc(g.uv), i: enc(g.i), keys: g.keys });
+export const unpackGeo = d => ({ v: dec(d.v, Float32Array), uv: dec(d.uv, Float32Array), i: dec(d.i, Uint16Array), keys: d.keys });
+
+// Ready-made shapes. dims = width, height, depth (any units; only the proportions matter).
+export function primGeo(type, dims) {
+  const m = Math.max(dims[0], dims[1], dims[2]) || 1, w = dims[0] / m / 2, hh = dims[1] / m / 2, d = dims[2] / m / 2;
+  const v = [], uv = [], ix = [], keys = [];
+  if (type === 'cyl' || type === 'sphere') {
+    const N = 40, M = type === 'sphere' ? 20 : 1;
+    for (let j = 0; j <= M; j++) for (let i = 0; i <= N; i++) {
+      const a = i / N * Math.PI * 2, t = j / M;
+      if (type === 'sphere') { const ph = t * Math.PI; v.push(-Math.sin(a) * Math.sin(ph) * w, Math.cos(ph) * hh, Math.cos(a) * Math.sin(ph) * d); }
+      else v.push(-Math.sin(a) * w, hh - t * 2 * hh, Math.cos(a) * d);
+      uv.push(1 - i / N, t);
+    }
+    for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, e = c + 1; ix.push(a, c, b, b, c, e); }
+    if (type === 'cyl') {
+      for (const top of [1, -1]) { // the flat ends show the picture as a disc
+        const c0 = v.length / 3; v.push(0, top * hh, 0); uv.push(.5, .5);
+        for (let i = 0; i <= N; i++) { const a = i / N * Math.PI * 2; v.push(-Math.sin(a) * w, top * hh, Math.cos(a) * d); uv.push(.5 - Math.sin(a) * .5, .5 - Math.cos(a) * .5 * top); }
+        for (let i = 0; i < N; i++) ix.push(c0, c0 + 1 + i, c0 + 2 + i);
+      }
+      for (const y of [hh, -hh]) for (const a of [0, 1, 2, 3]) keys.push([-Math.sin(a * Math.PI / 2) * w, y, Math.cos(a * Math.PI / 2) * d]);
+    } else keys.push([0, hh, 0], [0, -hh, 0], [w, 0, 0], [-w, 0, 0], [0, 0, d], [0, 0, -d], [w * .707, 0, d * .707], [-w * .707, 0, d * .707]);
+  } else {
+    // box: every side shows the whole picture
+    const F = [[[-1, 1, 1], [1, 1, 1], [-1, -1, 1], [1, -1, 1]], [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1]], [[1, 1, -1], [-1, 1, -1], [1, -1, -1], [-1, -1, -1]],
+    [[-1, 1, -1], [-1, 1, 1], [-1, -1, -1], [-1, -1, 1]], [[-1, 1, -1], [1, 1, -1], [-1, 1, 1], [1, 1, 1]], [[-1, -1, 1], [1, -1, 1], [-1, -1, -1], [1, -1, -1]]];
+    F.forEach((f, n) => { f.forEach((c, k) => { v.push(c[0] * w, c[1] * hh, c[2] * d); uv.push(k % 2, k < 2 ? 0 : 1); }); const a = n * 4; ix.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); });
+    for (const x of [-1, 1]) for (const y of [1, -1]) for (const z of [1, -1]) keys.push([x * w, y * hh, z * d]);
+  }
+  return { v: new Float32Array(v), uv: new Float32Array(uv), i: new Uint16Array(ix), keys };
+}
+
+// Centres a loaded model, scales it to fit a unit cube, gives it picture coordinates if it has none,
+// and picks well-spread corners to use as pin points.
+function finishGeo(pos, uvIn, idx) {
+  if (!uvIn && idx.length <= 65535) {
+    // no picture coordinates in the file: give every triangle its own corners and lay the picture on it from the side it faces most
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < pos.length; i++) { const k = i % 3; if (pos[i] < lo[k]) lo[k] = pos[i]; if (pos[i] > hi[k]) hi[k] = pos[i]; }
+    const np = [], nu = [], ni = [], rel = (p, k) => (p[k] - lo[k]) / ((hi[k] - lo[k]) || 1);
+    for (let t = 0; t < idx.length; t += 3) {
+      const c = [0, 1, 2].map(j => [pos[idx[t + j] * 3], pos[idx[t + j] * 3 + 1], pos[idx[t + j] * 3 + 2]]), e1 = c[1].map((v, k) => v - c[0][k]), e2 = c[2].map((v, k) => v - c[0][k]);
+      const nx = Math.abs(e1[1] * e2[2] - e1[2] * e2[1]), ny = Math.abs(e1[2] * e2[0] - e1[0] * e2[2]), nz = Math.abs(e1[0] * e2[1] - e1[1] * e2[0]);
+      for (const p of c) { np.push(p[0], p[1], p[2]); if (ny >= nx && ny >= nz) nu.push(rel(p, 0), rel(p, 2)); else if (nx >= nz) nu.push(rel(p, 2), 1 - rel(p, 1)); else nu.push(rel(p, 0), 1 - rel(p, 1)); ni.push(ni.length); }
+    }
+    pos = np; uvIn = new Float32Array(nu); idx = ni;
+  }
+  const n = pos.length / 3; if (!n || !idx.length) throw new Error('No shape found in that file.');
+  if (n > 65535) throw new Error('That model has ' + n + ' points; the limit is 65,000. Simplify it first.');
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const x = pos[i * 3 + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
+  const sz = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1, v = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) v[i * 3 + k] = (pos[i * 3 + k] - (lo[k] + hi[k]) / 2) / sz;
+  if (uvIn && uvIn.length >= n * 2) uv.set(uvIn.subarray ? uvIn.subarray(0, n * 2) : uvIn.slice(0, n * 2));
+  else for (let i = 0; i < n; i++) { uv[i * 2] = v[i * 3] * sz / ((hi[0] - lo[0]) || 1) + .5; uv[i * 2 + 1] = .5 - v[i * 3 + 1] * sz / ((hi[1] - lo[1]) || 1); } // seen from the front
+  // spread-out pin points: start at one extreme corner, then keep taking the point farthest from all taken so far
+  const step = Math.max(1, Math.floor(n / 4000)), keys = [], dist = new Float32Array(n).fill(1e9);
+  let best = 0, bv = -1e9; for (let i = 0; i < n; i += step) { const q = v[i * 3] + v[i * 3 + 1] + v[i * 3 + 2]; if (q > bv) { bv = q; best = i; } }
+  for (let k = 0; k < 10; k++) {
+    const c = [v[best * 3], v[best * 3 + 1], v[best * 3 + 2]]; keys.push(c); let far = -1, nb = best;
+    for (let i = 0; i < n; i += step) { const dd = (v[i * 3] - c[0]) ** 2 + (v[i * 3 + 1] - c[1]) ** 2 + (v[i * 3 + 2] - c[2]) ** 2; if (dd < dist[i]) dist[i] = dd; if (dist[i] > far) { far = dist[i]; nb = i; } }
+    if (far < 1e-6) break; best = nb;
+  }
+  return { v, uv, i: idx instanceof Uint16Array ? idx : new Uint16Array(idx), keys };
+}
+function parseOBJ(text) {
+  const P = [], T = [], pos = [], uv = [], idx = [], seen = new Map(); let hasUV = false;
+  for (const line of text.split('\n')) {
+    const t = line.trim().split(/\s+/);
+    if (t[0] === 'v') P.push([+t[1], +t[2], +t[3]]);
+    else if (t[0] === 'vt') T.push([+t[1], 1 - (+t[2] || 0)]);
+    else if (t[0] === 'f') {
+      const c = t.slice(1).map(k => {
+        let j = seen.get(k); if (j != null) return j;
+        const a = k.split('/'), pi = +a[0], ti = +a[1], p = P[pi < 0 ? P.length + pi : pi - 1] || [0, 0, 0], q = ti ? T[ti < 0 ? T.length + ti : ti - 1] : null;
+        j = pos.length / 3; pos.push(p[0], p[1], p[2]); if (q) { uv.push(q[0], q[1]); hasUV = true; } else uv.push(0, 0); seen.set(k, j); return j;
+      });
+      for (let k = 1; k + 1 < c.length; k++) idx.push(c[0], c[k], c[k + 1]);
+    }
+  }
+  return finishGeo(pos, hasUV ? new Float32Array(uv) : null, idx);
+}
+function parseGLB(buf) {
+  const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('Not a GLB file.');
+  let off = 12, json = null, bin = null;
+  while (off < buf.byteLength) { const len = dv.getUint32(off, true), type = dv.getUint32(off + 4, true); if (type === 0x4E4F534A) json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, off + 8, len))); else if (type === 0x004E4942) bin = buf.slice(off + 8, off + 8 + len); off += 8 + len; }
+  if (!json || !bin) throw new Error('This GLB keeps its data in other files; export it as one self-contained .glb.');
+  const read = k => {
+    const a = json.accessors[k], bv = json.bufferViews[a.bufferView], n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], T = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[a.componentType];
+    const base = (bv.byteOffset || 0) + (a.byteOffset || 0), stride = bv.byteStride || T.BYTES_PER_ELEMENT * n, out = new (a.componentType === 5126 ? Float32Array : Uint32Array)(a.count * n), d = new DataView(bin);
+    const get = { 5120: 'getInt8', 5121: 'getUint8', 5122: 'getInt16', 5123: 'getUint16', 5125: 'getUint32', 5126: 'getFloat32' }[a.componentType];
+    for (let i = 0; i < a.count; i++) for (let c = 0; c < n; c++) out[i * n + c] = d[get](base + i * stride + c * T.BYTES_PER_ELEMENT, true);
+    return out;
+  };
+  const pos = [], uv = [], idx = []; let hasUV = true;
+  for (const m of json.meshes || []) for (const pr of m.primitives || []) {
+    if (pr.mode != null && pr.mode !== 4) continue;
+    const p = read(pr.attributes.POSITION), base = pos.length / 3, t = pr.attributes.TEXCOORD_0 != null ? read(pr.attributes.TEXCOORD_0) : null, n = p.length / 3;
+    for (let i = 0; i < p.length; i++) pos.push(p[i]);
+    if (t) for (let i = 0; i < n * 2; i++) uv.push(t[i]); else { hasUV = false; for (let i = 0; i < n * 2; i++) uv.push(0); }
+    if (pr.indices != null) { const ii = read(pr.indices); for (let i = 0; i < ii.length; i++) idx.push(base + ii[i]); } else for (let i = 0; i < n; i++) idx.push(base + i);
+  }
+  return finishGeo(pos, hasUV ? new Float32Array(uv) : null, idx);
+}
+export async function loadModelFile(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.obj')) return parseOBJ(await file.text());
+  if (name.endsWith('.glb')) return parseGLB(await file.arrayBuffer());
+  throw new Error('Use an .obj or .glb file.');
+}
+
+// Cameras are 3 rows of 4 numbers: picture x = row0·X / row2·X, y = row1·X / row2·X (0..1 across the output).
+export const project = (P, X) => { const w = P[8] * X[0] + P[9] * X[1] + P[10] * X[2] + P[11]; return [(P[0] * X[0] + P[1] * X[1] + P[2] * X[2] + P[3]) / w, (P[4] * X[0] + P[5] * X[1] + P[6] * X[2] + P[7]) / w, w]; };
+// The starting view before anything is pinned: turn and tilt the object, set its size. asp = output height / width.
+export function startCam(view, asp) {
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch), f = 1.1 * view.size, D = 3;
+  // right-handed, like model files: x right, y up, the camera looks down -z at the object 3 units away
+  const R = [[cy, 0, sy], [sp * sy, cp, -sp * cy], [-cp * sy, sp, cp * cy]], t = [0, 0, -D], P = [];
+  const K = [[asp * f, 0, -.5], [0, -f, -.5], [0, 0, -1]];
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) { let x = 0; for (let k = 0; k < 3; k++) x += K[r][k] * (c < 3 ? R[k][c] : t[k]); P.push(x); }
+  return P;
+}
+// Applies a flat move/turn/resize of the picture (a = [a,b,tx, c,d,ty]) on top of a camera.
+export const affCam = (a, P) => [...[0, 1, 2, 3].map(c => a[0] * P[c] + a[1] * P[4 + c] + a[2] * P[8 + c]), ...[0, 1, 2, 3].map(c => a[3] * P[c] + a[4] * P[4 + c] + a[5] * P[8 + c]), P[8], P[9], P[10], P[11]];
+// Best flat move + turn + resize taking points src onto dst (worked out in square pixels; asp = height / width).
+export function fitFlat(src, dst, asp) {
+  const n = src.length; if (!n) return [1, 0, 0, 0, 1, 0];
+  const S = src.map(p => [p[0] / asp, p[1]]), Dd = dst.map(p => [p[0] / asp, p[1]]), mean = a => [a.reduce((t, p) => t + p[0], 0) / n, a.reduce((t, p) => t + p[1], 0) / n], sc = mean(S), dc = mean(Dd);
+  let re = 1, im = 0;
+  if (n > 1) { let a = 0, b = 0, q = 0; for (let i = 0; i < n; i++) { const x = S[i][0] - sc[0], y = S[i][1] - sc[1], u = Dd[i][0] - dc[0], v = Dd[i][1] - dc[1]; a += x * u + y * v; b += x * v - y * u; q += x * x + y * y; } if (q > 1e-12) { re = a / q; im = b / q; } }
+  // in square pixels: p -> dc + (re + i·im)(p - sc); converted back to 0..1 coordinates
+  const tx = dc[0] - (re * sc[0] - im * sc[1]), ty = dc[1] - (im * sc[0] + re * sc[1]);
+  return [re, -im * asp, tx * asp, im / asp, re, ty];
+}
+// Smallest eigenvector of a symmetric matrix (Jacobi rotations).
+function smallestEig(A, n) {
+  const V = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => +(i === j)));
+  for (let sweep = 0; sweep < 60; sweep++) {
+    let off = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) off += A[i][j] * A[i][j]; if (off < 1e-22) break;
+    for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
+      if (Math.abs(A[p][q]) < 1e-300) continue;
+      const th = (A[q][q] - A[p][p]) / (2 * A[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < n; k++) { const a = A[k][p], b = A[k][q]; A[k][p] = c * a - s * b; A[k][q] = s * a + c * b; }
+      for (let k = 0; k < n; k++) { const a = A[p][k], b = A[q][k]; A[p][k] = c * a - s * b; A[q][k] = s * a + c * b; }
+      for (let k = 0; k < n; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - s * b; V[k][q] = s * a + c * b; }
+    }
+  }
+  let m = 0; for (let i = 1; i < n; i++) if (A[i][i] < A[m][m]) m = i;
+  return V.map(r => r[m]);
+}
+// Works out the projector's camera from 6 or more pinned points (3D point -> spot in the picture). Returns null if it can't.
+export function solveCam(X3, x2, asp) {
+  const n = X3.length; if (n < 6) return null;
+  const c3 = [0, 0, 0], c2 = [0, 0]; for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) c3[k] += X3[i][k] / n; c2[0] += x2[i][0] / asp / n; c2[1] += x2[i][1] / n; }
+  let d3 = 0, d2 = 0; for (let i = 0; i < n; i++) { d3 += Math.hypot(X3[i][0] - c3[0], X3[i][1] - c3[1], X3[i][2] - c3[2]) / n; d2 += Math.hypot(x2[i][0] / asp - c2[0], x2[i][1] - c2[1]) / n; }
+  if (d3 < 1e-9 || d2 < 1e-9) return null; const s3 = Math.sqrt(3) / d3, s2 = Math.SQRT2 / d2;
+  const M = Array.from({ length: 12 }, () => new Array(12).fill(0));
+  for (let i = 0; i < n; i++) {
+    const X = [(X3[i][0] - c3[0]) * s3, (X3[i][1] - c3[1]) * s3, (X3[i][2] - c3[2]) * s3, 1], x = (x2[i][0] / asp - c2[0]) * s2, y = (x2[i][1] - c2[1]) * s2;
+    const r1 = [...X, 0, 0, 0, 0, ...X.map(v => -x * v)], r2 = [0, 0, 0, 0, ...X, ...X.map(v => -y * v)];
+    for (const r of [r1, r2]) for (let a = 0; a < 12; a++) for (let b = 0; b < 12; b++) M[a][b] += r[a] * r[b];
+  }
+  const p = smallestEig(M, 12);
+  // undo the scaling: P = T2inv · Pn · T3
+  const Pn = [p.slice(0, 4), p.slice(4, 8), p.slice(8, 12)].map(r => [r[0] * s3, r[1] * s3, r[2] * s3, r[3] - s3 * (r[0] * c3[0] + r[1] * c3[1] + r[2] * c3[2])]);
+  const P = [...Pn[0].map((v, k) => (v / s2 + c2[0] * Pn[2][k]) * asp), ...Pn[1].map((v, k) => v / s2 + c2[1] * Pn[2][k]), ...Pn[2]];
+  let pos = 0, err = 0; for (let i = 0; i < n; i++) { const q = project(P, X3[i]); pos += q[2] > 0 ? 1 : -1; err += Math.hypot((q[0] - x2[i][0]) / asp, q[1] - x2[i][1]) / n; }
+  if (Math.abs(pos) !== n || !(err < .05)) return null;          // points behind the projector, or a bad fit
+  return pos < 0 ? P.map(v => -v) : P;
+}
+// Where the projector sits, in the object's own units (the object is about 1 across).
+export function camCentre(P) {
+  const m = [[P[0], P[1], P[2]], [P[4], P[5], P[6]], [P[8], P[9], P[10]]], b = [-P[3], -P[7], -P[11]];
+  const det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  if (Math.abs(det) < 1e-12) return null;
+  const col = k => { const t = m.map((r, i) => r.map((v, j) => j === k ? b[i] : v)); return (t[0][0] * (t[1][1] * t[2][2] - t[1][2] * t[2][1]) - t[0][1] * (t[1][0] * t[2][2] - t[1][2] * t[2][0]) + t[0][2] * (t[1][0] * t[2][1] - t[1][1] * t[2][0])) / det; };
+  return [col(0), col(1), col(2)];
+}
+// The outline around a set of points (for showing and tapping a 3D object in the preview).
+export function hull(pts) {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (p.length < 3) return p;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
+  for (const q of p) { while (lo.length > 1 && cr(lo.at(-2), lo.at(-1), q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (up.length > 1 && cr(up.at(-2), up.at(-1), q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+const VS_SURF3 = `attribute vec3 a_pos;attribute vec2 a_uv;varying vec2 v_uv;uniform mat4 u_m;
+void main(){v_uv=a_uv;gl_Position=u_m*vec4(a_pos,1.);}`;
+
 const VS_SURF = `attribute vec2 a_pos;attribute vec2 a_uv;varying vec2 v_uv;
 void main(){v_uv=a_uv;gl_Position=vec4(a_pos.x*2.-1.,1.-a_pos.y*2.,0.,1.);}`;
 const VS_QUAD = `attribute vec2 a_pos;varying vec2 v_uv;void main(){v_uv=a_pos*.5+.5;gl_Position=vec4(a_pos,0.,1.);}`;
@@ -90,6 +287,7 @@ export class Renderer {
     const gl = this.gl = canvas.getContext('webgl', { alpha: false, antialias: true, preserveDrawingBuffer: true });
     if (!gl) throw new Error('WebGL is not available in this browser.');
     this.surf = this.prog(VS_SURF, FS_SURF);
+    this.surf3 = this.prog(VS_SURF3, FS_SURF);
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -131,7 +329,7 @@ export class Renderer {
   rt(id) { let r = this.per.get(id); if (!r) { r = {}; this.per.set(id, r); } return r; }
   drop(id) {
     const r = this.per.get(id), gl = this.gl; if (!r) return;
-    for (const k of ['vbuf', 'ibuf']) if (r[k]) gl.deleteBuffer(r[k]);
+    for (const k of ['vbuf', 'ibuf', 'vbuf3', 'ibuf3']) if (r[k]) gl.deleteBuffer(r[k]);
     for (const k of ['ftex', 'mtex']) if (r[k]) gl.deleteTexture(r[k]);
     if (r.fbo) gl.deleteFramebuffer(r.fbo);
     this.per.delete(id);
@@ -218,7 +416,8 @@ export class Renderer {
   // mask: {canvas,key} or null. fit: {ts:[x,y],to:[x,y]}
   // e: effect values worked out for this frame (see effects() in app.js)
   drawSurface(s, tex, fit, master, mask, e) {
-    const gl = this.gl, pr = this.surf, u = pr.u, r = this.mesh(s);
+    const m3 = s.kind === 'model' ? e.m3 : null; if (s.kind === 'model' && !m3) return;
+    const gl = this.gl, pr = m3 ? this.surf3 : this.surf, u = pr.u, r = m3 ? this.rt(s.id) : this.mesh(s);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(pr.p); gl.enable(gl.BLEND);
     if (s.blend === 'add') gl.blendFunc(gl.ONE, gl.ONE);
@@ -238,6 +437,31 @@ export class Renderer {
     gl.uniform4f(u.u_edge, s.edge.l, s.edge.r, s.edge.t, s.edge.b); gl.uniform1f(u.u_gamma, s.edge.gamma);
     gl.uniform3f(u.u_adj, e.bri, s.con, s.sat);
     gl.uniform2fv(u.u_ts, fit.ts); gl.uniform2fv(u.u_to, fit.to);
+    if (m3) {
+      // a 3D object: its own points and triangles, placed by the solved camera, nearer parts hiding farther ones
+      const g = m3.geo;
+      if (r.key3 !== m3.key) {
+        const n = g.v.length / 3, buf = new Float32Array(n * 5);
+        for (let i = 0; i < n; i++) { buf[i * 5] = g.v[i * 3]; buf[i * 5 + 1] = g.v[i * 3 + 1]; buf[i * 5 + 2] = g.v[i * 3 + 2]; buf[i * 5 + 3] = g.uv[i * 2]; buf[i * 5 + 4] = g.uv[i * 2 + 1]; }
+        r.vbuf3 = r.vbuf3 || gl.createBuffer(); r.ibuf3 = r.ibuf3 || gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, r.vbuf3); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.ibuf3); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.i, gl.STATIC_DRAW);
+        r.count3 = g.i.length; r.key3 = m3.key;
+      }
+      const P = m3.P, n = m3.near, f = m3.far, A = (f + n) / (f - n), B = -2 * f * n / (f - n);
+      // rows: x, y, depth, w  (sent column by column)
+      const rows = [[2 * P[0] - P[8], 2 * P[1] - P[9], 2 * P[2] - P[10], 2 * P[3] - P[11]], [P[8] - 2 * P[4], P[9] - 2 * P[5], P[10] - 2 * P[6], P[11] - 2 * P[7]],
+      [A * P[8], A * P[9], A * P[10], A * P[11] + B], [P[8], P[9], P[10], P[11]]];
+      const mat = new Float32Array(16); for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) mat[c * 4 + rr] = rows[rr][c];
+      gl.uniformMatrix4fv(u.u_m, false, mat);
+      gl.bindBuffer(gl.ARRAY_BUFFER, r.vbuf3); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.ibuf3);
+      gl.enableVertexAttribArray(pr.a_pos); gl.enableVertexAttribArray(pr.a_uv);
+      gl.vertexAttribPointer(pr.a_pos, 3, gl.FLOAT, false, 20, 0); gl.vertexAttribPointer(pr.a_uv, 2, gl.FLOAT, false, 20, 12);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.drawElements(gl.TRIANGLES, r.count3, gl.UNSIGNED_SHORT, 0);
+      gl.disable(gl.DEPTH_TEST); gl.disableVertexAttribArray(pr.a_uv);
+      return;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, r.vbuf); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.ibuf);
     gl.enableVertexAttribArray(pr.a_pos); gl.enableVertexAttribArray(pr.a_uv);
     gl.vertexAttribPointer(pr.a_pos, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(pr.a_uv, 2, gl.FLOAT, false, 16, 8);
