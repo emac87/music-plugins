@@ -86,3 +86,10 @@ body.output #view{position:fixed;inset:0;width:100vw;height:100vh;box-shadow:non
 .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .tags span{font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding:1px 6px;border-radius:999px;border:1px solid var(--line);color:var(--cool)}
 .sheet .row input{flex:1;min-width:0}
+
+/* inside Lightshow, shown as one of its visuals: the picture alone, filling the window */
+body.present{background:#000}
+body.present header,body.present aside,body.present #over,body.present #toast,body.present #presets{display:none!important}
+body.present main{display:block}
+body.present #stage{position:fixed;inset:0;background:#000}
+body.present #view{position:fixed;inset:0;width:100vw!important;height:100vh!important;box-shadow:none}

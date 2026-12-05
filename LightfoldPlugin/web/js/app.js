@@ -23,6 +23,9 @@ const h = (tag, props = {}, ...kids) => {
 // PLUGIN: this page is inside the plugin. OUTPUT: it is the plugin's projector window, which
 // shows nothing but the picture and follows the state the editor page sends it.
 const JUCE = window.__JUCE__ && window.__JUCE__.backend;
+// Inside the Lightshow app, Lightfold is one of two sections: Lightshow hands over its sound levels and its visuals.
+const HOST = !!window.lightshowHost;
+const hostSay = m => { try { window.webkit.messageHandlers.lightshow.postMessage(m); } catch (e) { } };
 const PLUGIN = !!JUCE, OUTPUT = PLUGIN && /[?&]output=1/.test(location.search);
 const tell = (id, data) => { try { JUCE.emitEvent(id, data); } catch (e) { } };
 let outOpen = false, outSize = null, lastPushed = '', lastPushAt = 0;
@@ -143,6 +146,24 @@ function fitFor(s, w, h) {
   if (mode === 'cover') { if (ma > sa) sx = sa / ma; else sy = ma / sa; } else { if (ma > sa) sy = ma / sa; else sx = sa / ma; }
   return { ts: [sx, sy], to: [(1 - sx) / 2, (1 - sy) / 2] };
 }
+// Lightshow's own visuals arrive as a stream of pictures from the Lightshow app (only while a surface uses them).
+const feed = { tex: null, ready: false, w: 640, h: 360, busy: false, want: '', last: 0 };
+async function pullFeed() {
+  while (performance.now() - feed.last < 1000) {
+    try {
+      const r = await fetch('/feed.jpg?v=' + encodeURIComponent(feed.want) + '&t=' + Date.now(), { cache: 'no-store' });
+      if (r.status === 200) { const b = await createImageBitmap(await r.blob()); feed.w = b.width; feed.h = b.height; R.upload(feed.tex, b); b.close && b.close(); feed.ready = true; }
+    } catch (e) { }
+    await new Promise(ok => setTimeout(ok, 40));
+  }
+  feed.busy = false;
+}
+function hostFeed(v) {
+  feed.want = v; feed.last = performance.now();
+  if (!feed.tex) feed.tex = R.tex();
+  if (!feed.busy) { feed.busy = true; pullFeed(); }
+  return feed;
+}
 function sourceTex(s, dt) {
   const src = s.src;
   if (src.type === 'visual') {
@@ -157,6 +178,7 @@ function sourceTex(s, dt) {
     if (m.kind === 'video' && m.el.readyState >= 2) R.upload(m.tex, m.el);
     return { tex: m.tex, fit: fitFor(s, m.w, m.h), masp: m.w / m.h, trackEl: m.kind === 'video' ? m.el : null, trackKey: src.mediaId };
   }
+  if (src.type === 'lightshow') { const f = hostFeed(src.lsv || ''); return f.ready ? { tex: f.tex, fit: fitFor(s, f.w, f.h), masp: f.w / f.h } : null; }
   const st = streams[src.type];
   if (!st) { if (OUTPUT && src.type === 'camera' && !startStream.tried) { startStream.tried = true; startStream('camera'); } return null; }
   if (st.v.readyState >= 2) R.upload(st.tex, st.v);
@@ -468,7 +490,7 @@ async function renderTop() {
   const top = $('top'); fill(top,
     h('div', { class: 'brand' }, 'Lightfold'),
     h('div', { class: 'grp' }, btn('Presets', openPresets)),
-    h('div', { class: 'grp' }, btn(PLUGIN && outOpen ? 'Close output window' : 'Open output window', openOutput, 'primary'), btn('Match projector', matchOutput),
+    h('div', { class: 'grp' }, ...(HOST ? [btn('← Lightshow', () => hostSay('back'), 'primary')] : [btn(PLUGIN && outOpen ? 'Close output window' : 'Open output window', openOutput, 'primary'), btn('Match projector', matchOutput)]),
       num(state.out.w, v => { state.out.w = Math.max(16, v); layoutStage(); save(); }, { title: 'Output width' }), '×',
       num(state.out.h, v => { state.out.h = Math.max(16, v); layoutStage(); save(); }, { title: 'Output height' })),
     h('div', { class: 'grp' }, btn('Test grid', () => { state.test = !state.test; renderTop(); save(); }, state.test ? 'on' : ''),
@@ -589,6 +611,7 @@ function renderRight() {
     slider('Music', src.p, 'react', 0, 1, .01, { midi: { k: 'p', id: s.id, key: 'react' } }),
     slider('Size', src.p, 'scale', .25, 4, .01, { midi: { k: 'p', id: s.id, key: 'scale' } }),
     h('label', { class: 'row' }, h('span', { class: 'lab' }, 'Colours'), h('input', { type: 'color', value: src.p.c1, oninput: e => { src.p.c1 = e.target.value; save(); } }), h('input', { type: 'color', value: src.p.c2, oninput: e => { src.p.c2 = e.target.value; save(); } })));
+  if (src.type === 'lightshow') srcUI.push(select('Visual', src.lsv || '', [['', 'Whatever Lightshow is showing'], ...(window.lightshowVisuals || [])], v => { src.lsv = v; save(); }));
   if (src.type === 'media') srcUI.push(
     state.media.length ? select('File', src.mediaId || '', [['', 'Choose…'], ...state.media.map(m => [m.id, m.name + (m.missing ? ' (missing)' : '')])], v => { src.mediaId = v || null; save(); }) : null,
     h('div', { class: 'btns' }, btn('Add videos or images…', () => { addFiles.target = s; $('mediaFile').click(); })));
@@ -615,7 +638,7 @@ function renderRight() {
   fill(Rp,
     h('input', { class: 'title', value: s.name, onchange: e => { s.name = e.target.value; renderLeft(); save(); } }),
     h('h3', {}, 'Shows'),
-    select('Source', src.type, [['visual', 'Built-in visual'], ['media', 'Video or image'], ['camera', 'Live camera'], ['screen', 'Screen or window'], ['none', 'Nothing']], setType),
+    select('Source', src.type, [['visual', 'Built-in visual'], ['media', 'Video or image'], ...(HOST ? [['lightshow', 'Lightshow visual']] : []), ['camera', 'Live camera'], ['screen', 'Screen or window'], ['none', 'Nothing']], setType),
     srcUI,
     h('h3', {}, 'Layer'),
     slider('Opacity', s, 'opacity', 0, 1, .01, { midi: { k: 'op', id: s.id } }),
@@ -790,6 +813,9 @@ try {
     try { const r = await fetch('http://127.0.0.1:47801/link', { cache: 'no-store' }); if (r.ok) { window.lightfoldLink(await r.json()); wait = 33; } } catch (e) { }
     setTimeout(pollLink, wait);
   };
-  if (!(navigator.maxTouchPoints > 1) && !PLUGIN) pollLink(); // phones and tablets use the AUv3 instead
+  // Inside Lightshow: its sound levels, and a clean full-window view when Lightfold is shown as one of Lightshow's visuals.
+  window.lightshowLevels = d => audio.host(d);
+  window.lightfoldPresent = on => { document.body.classList.toggle('present', !!on); if (!on) layoutStage(); };
+  if (!(navigator.maxTouchPoints > 1) && !PLUGIN && !HOST) pollLink(); // phones and tablets use the AUv3 instead
   window.lightfold = { get state() { return state; }, R, audio, midi, trackers, mediaRT, SHOWS, LOOKS, buildShow };
 } catch (e) { document.body.append(h('div', { class: 'fatal' }, 'Lightfold could not start: ' + e.message)); }

@@ -8,6 +8,9 @@ export class Audio {
   }
   // Values sent by the Lightfold Link plugin running in a music app on the same device.
   link(d) { this.ext = { b: d.b || 0, m: d.m || 0, t: d.t || 0, l: d.l || 0, pos: d.pos, play: d.play, at: performance.now() }; }
+  // Levels handed over by the Lightshow app when Lightfold runs inside it (already levelled, 0 to 1).
+  host(d) { this.hx = { b: d.b || 0, m: d.m || 0, t: d.t || 0, l: d.l || 0, n: d.n | 0, s: d.s, at: performance.now() }; }
+  get hosted() { return !!this.hx && performance.now() - this.hx.at < 600; }
   get linked() { return !!this.ext && performance.now() - this.ext.at < 600; }
   // each band is measured against its own recent average, so loud, dense music still moves things
   _rel(k, v, dt) { const m = this._m; m[k] += (v - m[k]) * Math.min(1, dt * .7); return Math.max(0, Math.min(1, (.45 + (v - m[k]) * 4.5) * Math.min(1, v * 12) * this.sens)); }
@@ -78,6 +81,11 @@ export class Audio {
       let flux = 0; for (let i = 1; i < 8; i++) { const d = f[i] - this._prev[i]; if (d > 0) flux += d; this._prev[i] = f[i]; }
       flux /= 7 * 255; this._avg += (flux - this._avg) * Math.min(1, dt * 1.2);
       if (flux > this._avg * 1.6 + .008 / this.sens && this._clock - this._last > .23) hit = true;
+    } else if (this.hosted) {
+      const e = this.hx, k = v => Math.max(0, Math.min(1, v * this.sens));
+      this.bass = k(e.b); this.mid = k(e.m); this.treb = k(e.t); this.level = k(e.l);
+      for (let i = 0; i < 64; i++) { this.spec[i] = 255 * k((e.s && e.s[i]) || 0); this.spec[64 + i] = 128; }
+      if (e.n !== this._hn) { if (this._hn !== undefined) hit = true; this._hn = e.n; }
     } else if (this.linked) {
       const e = this.ext, g = v => Math.min(1, v * 3);
       this.bass = this._rel(0, g(e.b), dt); this.mid = this._rel(1, g(e.m), dt); this.treb = this._rel(2, g(e.t), dt); this.level = this._rel(3, g(e.l), dt);
@@ -89,7 +97,7 @@ export class Audio {
       this._bt += dt * bpm / 60; if (this._bt >= 1) { this._bt -= 1; hit = true; }
     }
     if (hit) { this.beat = 1; this.beats++; this._last = this._clock; } else this.beat *= Math.exp(-dt * 7);
-    if (!live && !this.linked) {
+    if (!live && !this.linked && !this.hosted) {
       const k = bpm > 0 ? this.beat : 0; this.bass = k * .8; this.level = k * .5; this.mid = this.treb = k * .3;
       for (let i = 0; i < 64; i++) { this.spec[i] = k * 200 * Math.exp(-i / 14); this.spec[64 + i] = 128; }
     }
