@@ -130,6 +130,12 @@ public class WebTapViewController: AUViewController, AUAudioUnitFactory, UITextF
             web.trailingAnchor.constraint(equalTo: webHolder.trailingAnchor),
         ])
         core.unpark()
+        core.onForeground = { [weak self] in
+            // The window is back: take the browser out of the off-screen window again.
+            guard let self = self else { return }
+            self.attached = false
+            self.attachIfReady()
+        }
         core.onChange = { [weak self] in self?.refreshBar() }
         refreshBar()
         timer?.invalidate()

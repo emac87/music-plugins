@@ -14,7 +14,7 @@
   var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tap;
   var TESTING = typeof module !== 'undefined' && module.exports;
   if (!handler && !TESTING) return;
-  function post(m) { try { if (m.t === 'pcm') window.__webtapSent = (window.__webtapSent || 0) + 1; handler.postMessage(m); } catch (e) {} }
+  function post(m) { try { if (m.t === 'pcm') { window.__webtapSent = (window.__webtapSent || 0) + 1; window.__webtapSentAt = Date.now(); } handler.postMessage(m); } catch (e) {} }
   function log(s) { post({ t: 'log', m: String(s) }); }
 
   // ---------- fragmented MP4 reading (used for streamed players) ----------
@@ -174,7 +174,7 @@
     // The page is never told it went out of sight, but the plugin's own bookkeeping is.
     function sight(e) {
       swallow(e);
-      try { if (realHidden && window.__webtapWindowMoved) window.__webtapWindowMoved(!!realHidden.get.call(document)); } catch (x) {}
+      try { if (realHidden && window.__webtapWindowMoved) window.__webtapWindowMoved(!!realHidden.get.call(document), true); } catch (x) {}
     }
     ['visibilitychange', 'webkitvisibilitychange'].forEach(function (ev) {
       document.addEventListener(ev, sight, true);
@@ -197,18 +197,23 @@
     function hold(el) { if (stuck.indexOf(el) < 0) stuck.push(el); }
     // The plugin calls this when its window opens (false) or closes (true). iOS may pause a video player whose
     // page is off screen; anything paused that way (not by a touch) is started again, and kept going while closed.
-    window.__webtapWindowMoved = function (isClosed) {
+    var sceneClosed = false, pageHidden = false;
+    window.__webtapWindowMoved = function (flag, fromPage) {
+      if (fromPage) pageHidden = !!flag; else sceneClosed = !!flag;
+      var isClosed = sceneClosed || pageHidden;
       var now = Date.now();
-      if (isClosed && !closed) rep = { t0: now, frozen: 0, pauses: 0, tries: 0, refused: '', sent0: window.__webtapSent || 0 };
+      if (isClosed && !closed) rep = { t0: now, stall: 0, pauses: 0, tries: 0, refused: '', sent0: window.__webtapSent || 0, hid: false, ctx: '' };
       if (!isClosed && closed && rep) {
         var secs = Math.round((now - rep.t0) / 1000), sent = (window.__webtapSent || 0) - rep.sent0;
-        post({ t: 'rep', m: 'While closed ' + secs + ' s: ' +
-          (rep.frozen > 1500 ? 'page frozen ' + Math.round(rep.frozen / 1000) + ' s' : 'page kept running') +
-          ', paused by iOS ' + rep.pauses + 'x, restarts ' + rep.tries + (rep.refused ? ' (refused: ' + rep.refused + ')' : '') +
-          ', sound blocks sent ' + sent });
+        var last = (window.__webtapSentAt || 0) - rep.t0;
+        post({ t: 'rep', m: 'While closed ' + secs + ' s: longest stall ' + (rep.stall / 1000).toFixed(1) + ' s, last sound sent at ' +
+          (last > 0 ? (last / 1000).toFixed(1) + ' s' : 'none') + ', blocks ' + sent + ', pauses ' + rep.pauses + ', restarts ' + rep.tries +
+          (rep.refused ? ' (refused: ' + rep.refused + ')' : '') + ', page ' + (rep.hid ? 'hidden' : 'not hidden') +
+          (rep.ctx ? ', audio ' + rep.ctx : '') });
         rep = null;
       }
       closed = !!isClosed;
+      if (rep && pageHidden) rep.hid = true;
       movedAt = now;
       if (lastPause && now - lastPause.t < (lastPause.touched ? 1000 : 2500)) { hold(lastPause.el); restart(lastPause.el); }
       try { if (window.__webtapResumeAudio) window.__webtapResumeAudio(); } catch (x) {}
@@ -233,18 +238,24 @@
       setTimeout(function () { restart(el); }, 150);
     }, true);
     document.addEventListener('play', function (e) { var i = stuck.indexOf(e.target); if (i >= 0 && !closed) stuck.splice(i, 1); }, true);
-    // Once a second: notice if the page was frozen, and keep trying to restart players iOS paused.
+    // Four times a second: note how long the page stalls and what the audio is doing; once a second, keep trying to
+    // restart players iOS paused.
+    var beats = 0;
     setInterval(function () {
       var now = Date.now(), gap = now - lastBeat;
       lastBeat = now;
-      if (rep && gap > 3500) rep.frozen += gap;
+      if (rep) {
+        if (gap > rep.stall) rep.stall = gap;
+        try { var st = window.__webtapCtxState && window.__webtapCtxState(); if (st && st !== 'running' && st !== 'none') rep.ctx = st; } catch (x) {}
+      }
+      if (++beats % 4) return;
       if (!closed && now - movedAt > 3000) { stuck.length = 0; return; }
       for (var i = stuck.length - 1; i >= 0; i--) {
         var el = stuck[i];
         if (!el.isConnected || el.ended) { stuck.splice(i, 1); continue; }
         if (el.paused) restart(el);
       }
-    }, 1000);
+    }, 250);
   })();
 
   // YouTube's own video ads cannot be blocked like ordinary ads (they come from the same place as the video),
@@ -356,6 +367,7 @@
     if (mediaCtx && mediaCtx.state !== 'running') { try { mediaCtx.resume(); } catch (e) {} }
   }
   window.__webtapResumeAudio = resumeMedia;
+  window.__webtapCtxState = function () { return mediaCtx ? mediaCtx.state : 'none'; };
   var streamUrls = {};                   // blob: address -> the Media Source behind it
   function streamOf(el) {
     try {

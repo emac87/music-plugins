@@ -44,6 +44,9 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     private var parkedScene = "none"
     private(set) var parkCount = 0
     private var sceneObservers: [NSObjectProtocol] = []
+    private var sceneInBackground = false
+    private var blocksWhileClosed = 0
+    var onForeground: (() -> Void)?
     var sceneLog = ""
     /// Address to save in the DAW project (written on the main thread, read anywhere).
     private(set) var savedAddress = WebTapCore.startAddress
@@ -146,12 +149,23 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         let center = NotificationCenter.default
         sceneObservers.append(center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
-            self.sceneLog = String((self.sceneLog + " bg").suffix(40))
+            self.sceneLog = String((self.sceneLog + " bg").suffix(24))
+            self.sceneInBackground = true
+            self.blocksWhileClosed = 0
             self.noteMoved(closed: true)
+            // The plugin window's scene is now in the background, and the browser counts as in the background with it.
+            // A moment later (once iOS has finished saying so) the browser is moved into the plugin's own off-screen
+            // window, which does not belong to the closed window, so the page is treated as on screen again.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self = self, self.sceneInBackground else { return }
+                self.park()
+            }
         })
         sceneObservers.append(center.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
-            self.sceneLog = String((self.sceneLog + " fg").suffix(40))
+            self.sceneLog = String((self.sceneLog + " fg").suffix(24))
+            self.sceneInBackground = false
+            self.onForeground?()
             if self.closedReport.isEmpty || CACurrentMediaTime() - self.closedReportTime > 5 {
                 self.closedReport = "While closed: no report from the page yet (" + self.sceneLog.trimmingCharacters(in: .whitespaces) + ")"
                 self.closedReportTime = CACurrentMediaTime()
@@ -226,6 +240,8 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         cfg.allowsInlineMediaPlayback = true
         #endif
         cfg.mediaTypesRequiringUserActionForPlayback = []
+        // Keep the page running at full speed when it is not on screen.
+        if #available(iOS 17.0, *) { cfg.preferences.inactiveSchedulingPolicy = .none }
         cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
         let content = WKUserContentController()
         content.add(WeakMessageHandler(self), name: "tap")
@@ -306,7 +322,7 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let dict = message.body as? [String: Any], let kind = dict["t"] as? String else { return }
         if kind == "rep" {
-            closedReport = ((dict["m"] as? String) ?? "") + " (" + sceneLog.trimmingCharacters(in: .whitespaces) + ")"
+            closedReport = ((dict["m"] as? String) ?? "") + ", plugin got \(blocksWhileClosed) blocks, parked \(parkCount) (" + sceneLog.trimmingCharacters(in: .whitespaces) + ")"
             closedReportTime = CACurrentMediaTime()
             return
         }
@@ -316,6 +332,7 @@ final class WebTapCore: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         }
         guard kind == "pcm", let id = dict["id"] as? String, let b64 = dict["d"] as? String,
               let data = Data(base64Encoded: b64), data.count >= 8 else { return }
+        if sceneInBackground { blocksWhileClosed += 1 }
         let now = CACurrentMediaTime()
         if id != activeSource {
             // Only one source at a time for now: switch when the current one has gone quiet.
