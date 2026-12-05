@@ -242,8 +242,23 @@ export function hull(pts) {
   return lo.slice(0, -1).concat(up.slice(0, -1));
 }
 
-const VS_SURF3 = `attribute vec3 a_pos;attribute vec2 a_uv;varying vec2 v_uv;uniform mat4 u_m;
-void main(){v_uv=a_uv;gl_Position=u_m*vec4(a_pos,1.);}`;
+const VS_SURF3 = `attribute vec3 a_pos;attribute vec2 a_uv;varying vec2 v_uv;varying vec3 v_p;varying float v_d;uniform mat4 u_m;
+void main(){v_uv=a_uv;v_p=a_pos;gl_Position=u_m*vec4(a_pos,1.);v_d=gl_Position.w;}`;
+// Extra light for 3D objects, worked out from where each spot really is on the object: a moving lamp, a band of light
+// sweeping through it, glowing edges, fading with distance from the projector, and rings travelling away from it.
+const FX3 = `vec3 n=vec3(0.,0.,1.);vec3 ve=normalize(u_eye-v_p);
+#ifdef DRV
+n=normalize(cross(dFdx(v_p),dFdy(v_p)));
+#endif
+if(dot(n,ve)<0.)n=-n;
+if(u_e3b.x>0.){vec3 L=normalize(vec3(sin(u_e3b.y),.55,cos(u_e3b.y)));col*=mix(1.,.15+1.6*max(dot(n,L),0.),u_e3b.x);}
+if(u_e3c.x>0.){float t=clamp((v_d-u_nf.x)/max(1e-5,u_nf.y-u_nf.x),0.,1.);col*=mix(1.,1.-.92*t,u_e3c.x);}
+vec3 ad=vec3(0.);
+if(u_e3a.x>0.){float c=u_e3a.w<.5?v_p.x:u_e3a.w<1.5?v_p.y:u_e3a.w<2.5?v_p.z:atan(v_p.x,v_p.z)/6.2832;float d=c-(u_e3a.y*1.8-.9);if(u_e3a.w>2.5)d=fract(c-u_e3a.y+.5)-.5;ad+=u_e3col*u_e3a.x*exp(-d*d/(u_e3a.z*u_e3a.z));}
+if(u_e3b.z>0.){float rim=pow(1.-abs(dot(n,ve)),2.5);float bd=0.;if(u_e3b.w>.5){vec2 q=min(v_uv,1.-v_uv);bd=smoothstep(.07,0.,min(q.x,q.y));}ad+=u_e3col*u_e3b.z*max(rim,bd);}
+if(u_e3c.y>0.){float r=sin(length(u_eye-v_p)*u_e3c.w-u_e3c.z*6.2832);ad+=u_e3col*u_e3c.y*smoothstep(.8,1.,r);}
+col+=ad;
+`;
 
 const VS_SURF = `attribute vec2 a_pos;attribute vec2 a_uv;varying vec2 v_uv;
 void main(){v_uv=a_uv;gl_Position=vec4(a_pos.x*2.-1.,1.-a_pos.y*2.,0.,1.);}`;
@@ -287,7 +302,9 @@ export class Renderer {
     const gl = this.gl = canvas.getContext('webgl', { alpha: false, antialias: true, preserveDrawingBuffer: true });
     if (!gl) throw new Error('WebGL is not available in this browser.');
     this.surf = this.prog(VS_SURF, FS_SURF);
-    this.surf3 = this.prog(VS_SURF3, FS_SURF);
+    const drv = !!gl.getExtension('OES_standard_derivatives');
+    this.surf3 = this.prog(VS_SURF3, (drv ? '#extension GL_OES_standard_derivatives : enable\n#define DRV\n' : '') +
+      FS_SURF.replace('varying vec2 v_uv;', 'varying vec2 v_uv;varying vec3 v_p;varying float v_d;uniform vec4 u_e3a,u_e3b,u_e3c;uniform vec3 u_eye,u_e3col;uniform vec2 u_nf;').replace('float a=u_op*ga;', FX3 + 'float a=u_op*ga;'));
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -454,6 +471,9 @@ export class Renderer {
       [A * P[8], A * P[9], A * P[10], A * P[11] + B], [P[8], P[9], P[10], P[11]]];
       const mat = new Float32Array(16); for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) mat[c * 4 + rr] = rows[rr][c];
       gl.uniformMatrix4fv(u.u_m, false, mat);
+      const x = e.x3 || { a: [0, 0, 1, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 1], col: [1, 1, 1] };
+      gl.uniform4fv(u.u_e3a, x.a); gl.uniform4fv(u.u_e3b, x.b); gl.uniform4fv(u.u_e3c, x.c); gl.uniform3fv(u.u_e3col, x.col);
+      gl.uniform3fv(u.u_eye, m3.eye); gl.uniform2f(u.u_nf, m3.lo, m3.hi);
       gl.bindBuffer(gl.ARRAY_BUFFER, r.vbuf3); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.ibuf3);
       gl.enableVertexAttribArray(pr.a_pos); gl.enableVertexAttribArray(pr.a_uv);
       gl.vertexAttribPointer(pr.a_pos, 3, gl.FLOAT, false, 20, 0); gl.vertexAttribPointer(pr.a_uv, 2, gl.FLOAT, false, 20, 12);

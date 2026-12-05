@@ -48,6 +48,7 @@ const SHAPES = {
 };
 const defFx = () => ({ kal: 0, mirror: 0, pix: 0, zoom: 1, rot: 0, spin: 0, wave: 0, split: 0, hue: 0, hueSpin: 0, invert: 0, edge: 0 });
 const defMod = () => ({ src: 'none', target: 'zoom', amt: .5 });
+const defFx3 = () => ({ light: .35, lightSpeed: .3, sweep: 0, sweepDir: 0, sweepSpeed: .4, sweepWidth: .15, edges: 0, fade: 0, rings: 0, ringSpeed: .5, color: '#ffffff', react: 0 });
 const defGrid = () => ({ cols: 1, rows: 1, gap: .06, mode: 0 });
 const defLine = () => ({ style: 'chase', width: 8, glow: .6, color: '#27e6ff', color2: '#ff2bb5', speed: 1, closed: true, react: 'none', amt: .7 });
 const defFollow = () => ({ mode: 'none', size: .2, amt: .8, color: '#27e6ff' });
@@ -55,6 +56,7 @@ const defFollow = () => ({ mode: 'none', size: .2, amt: .8, color: '#27e6ff' });
 function norm(s) {
   s.fx = Object.assign(defFx(), s.fx); s.mods = s.mods && s.mods.length === 2 ? s.mods : [defMod(), defMod()];
   s.follow = Object.assign(defFollow(), s.follow); s.grid = Object.assign(defGrid(), s.grid); if (!s.src.p.drive) s.src.p.drive = 'audio';
+  if (s.kind === 'model') s.fx3 = Object.assign(defFx3(), s.fx3);
   if (s.kind === 'outline') s.line = Object.assign(defLine(), s.line); return s;
 }
 function newSurface(kind = 'quad') {
@@ -81,7 +83,13 @@ function newModel(type, data, name) {
   const s = newSurface('quad'); s.kind = 'model'; s.mask = null;
   s.name = (name || ({ box: 'Box', cyl: 'Cylinder', sphere: 'Sphere' })[type]) + ' 3D ' + (state.surfaces.filter(q => q.kind === 'model').length + 1);
   s.model = { type, dims: [1, 1, 1], data: data || null, view: { yaw: .65, pitch: .45, size: 1 }, aff: [1, 0, 0, 0, 1, 0], pins: {} };
-  m3(s); return s;
+  s.fx3 = defFx3(); m3(s); return s;
+}
+// This frame's 3D light for an object (see FX3 in gl.js). react lets the music push the strengths up and down.
+function fx3(s) {
+  const f = s.fx3 || defFx3(), k = 1 - f.react + f.react * Math.min(2, .2 + audio.level * 1.6 + audio.beat);
+  return { a: [f.sweep * k, (T * f.sweepSpeed) % 1, Math.max(.02, f.sweepWidth), f.sweepDir], b: [f.light, T * f.lightSpeed * 3, f.edges * k, s.model.type === 'box' ? 1 : 0],
+    c: [f.fade, f.rings * k, (T * f.ringSpeed) % 1, 28], col: hex(f.color) };
 }
 // Works out (and remembers) the shape and the camera of a 3D object, and where its pin points land in the picture.
 function m3(s) {
@@ -99,7 +107,7 @@ function m3(s) {
     const v = r.geo.v, n = v.length / 3, st = Math.max(1, Math.floor(n / 600)), flat = []; let lo = 1e9, hi = -1e9;
     for (let i = 0; i < n; i += st) { const q = project(P, [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]); if (q[2] < lo) lo = q[2]; if (q[2] > hi) hi = q[2]; if (q[2] > 0) flat.push([q[0], q[1]]); }
     r.near = lo > 1e-6 ? lo * .8 : Math.max(1e-4, hi * .01); r.far = Math.max(hi * 1.2, r.near * 2); r.hull = hull(flat);
-    r.where = null; if (r.solved) { const c = camCentre(P); if (c) r.where = c; }
+    r.lo = lo; r.hi = hi; const c = camCentre(P); r.eye = c || [0, 0, 3]; r.where = r.solved && c ? c : null;
   }
   return r;
 }
@@ -352,7 +360,7 @@ function frame(now) {
     if (!s.visible || s.opacity <= .001) continue;
     if (s.kind === 'outline') { lines.push(s); continue; }
     const t = state.test ? { tex: R.testTex(), fit: NOFIT } : sourceTex(s, dt);
-    if (t) { const e = state.test ? plain(s) : effects(s, t); if (s.kind === 'model') e.m3 = m3(s); R.drawSurface(s, t.tex, t.fit, state.master, s.kind === 'model' ? null : maskFor(s), e); }
+    if (t) { const e = state.test ? plain(s) : effects(s, t); if (s.kind === 'model') { e.m3 = m3(s); if (!state.test) e.x3 = fx3(s); } R.drawSurface(s, t.tex, t.fit, state.master, s.kind === 'model' ? null : maskFor(s), e); }
   }
   if (lines.length) drawOutlines(lines);
   mirror(); if (!OUTPUT) drawOverlay();
@@ -393,8 +401,8 @@ function matchOutput() {
 }
 
 // ---------- scenes and cues ----------
-function snapshot() { const surf = {}; for (const s of state.surfaces) surf[s.id] = { visible: s.visible, opacity: s.opacity, src: clone(s.src), fx: clone(s.fx), mods: clone(s.mods), follow: clone(s.follow), grid: clone(s.grid), line: s.line && clone(s.line) }; return surf; }
-const lookOf = (s, t) => { s.src = clone(t.src); if (t.fx) { s.fx = clone(t.fx); s.mods = clone(t.mods); s.follow = clone(t.follow); } if (t.grid) s.grid = clone(t.grid); if (t.line && s.kind === 'outline') s.line = clone(t.line); norm(s); };
+function snapshot() { const surf = {}; for (const s of state.surfaces) surf[s.id] = { visible: s.visible, opacity: s.opacity, fx3: s.fx3 && clone(s.fx3), src: clone(s.src), fx: clone(s.fx), mods: clone(s.mods), follow: clone(s.follow), grid: clone(s.grid), line: s.line && clone(s.line) }; return surf; }
+const lookOf = (s, t) => { s.src = clone(t.src); if (t.fx3 && s.kind === 'model') s.fx3 = clone(t.fx3); if (t.fx) { s.fx = clone(t.fx); s.mods = clone(t.mods); s.follow = clone(t.follow); } if (t.grid) s.grid = clone(t.grid); if (t.line && s.kind === 'outline') s.line = clone(t.line); norm(s); };
 function applyScene(sc, sec) {
   const items = [];
   for (const s of state.surfaces) {
@@ -689,7 +697,18 @@ function model3UI(s) {
     h('div', { class: 'btns' },
       btn('Unpin this dot', () => { if (selPt == null || !M.pins[selPt]) return toast('Tap an orange dot first'); delete M.pins[selPt]; re(); renderRight(); }),
       btn('Unpin all', () => { M.pins = {}; re(); renderRight(); }),
-      btn('Reset view', () => { M.pins = {}; M.aff = [1, 0, 0, 0, 1, 0]; M.view = { yaw: .65, pitch: .45, size: 1 }; re(); renderRight(); }))];
+      btn('Reset view', () => { M.pins = {}; M.aff = [1, 0, 0, 0, 1, 0]; M.view = { yaw: .65, pitch: .45, size: 1 }; re(); renderRight(); })),
+    h('h3', {}, '3D light'),
+    h('p', { class: 'hint' }, 'Light that follows the real shape of the object, on top of whatever it shows.'),
+    slider('Moving lamp', s.fx3, 'light', 0, 1, .01), slider('Lamp speed', s.fx3, 'lightSpeed', 0, 2, .01),
+    slider('Light sweep', s.fx3, 'sweep', 0, 2, .01),
+    select('Sweep goes', s.fx3.sweepDir, [[0, 'Side to side'], [1, 'Bottom to top'], [2, 'Back to front'], [3, 'Around it']], v => { s.fx3.sweepDir = +v; save(); }),
+    slider('Sweep speed', s.fx3, 'sweepSpeed', 0, 2, .01), slider('Sweep width', s.fx3, 'sweepWidth', .02, .6, .01),
+    slider('Edge glow', s.fx3, 'edges', 0, 2, .01),
+    slider('Depth fade', s.fx3, 'fade', 0, 1, .01),
+    slider('Depth rings', s.fx3, 'rings', 0, 2, .01), slider('Ring speed', s.fx3, 'ringSpeed', 0, 2, .01),
+    h('label', { class: 'row' }, h('span', { class: 'lab' }, 'Light colour'), h('input', { type: 'color', value: s.fx3.color, oninput: e => { s.fx3.color = e.target.value; save(); } })),
+    slider('Follow music', s.fx3, 'react', 0, 1, .01)];
 }
 function renderRight() {
   const Rp = $('right'), s = selS();
