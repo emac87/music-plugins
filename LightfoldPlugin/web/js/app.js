@@ -738,8 +738,30 @@ const nearLine = (p, s) => s.pts.some((a, i) => { const b = s.pts[i + 1] || (s.l
 const hitS = (p, q) => q.kind === 'outline' ? nearLine(p, q) : inside(p, outline(q));
 let drag = null;
 const spos = e => { const r = over.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, r]; };
+// Fingers on the preview: one drags a shape or a point; two on a shape pinch (resize) and twist (rotate) it.
+const fingers = new Map();
+let pinch = null;
+function startPinch() {
+  const [a, b] = [...fingers.values()], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  let s = selS();
+  if (!s) { s = [...state.surfaces].reverse().find(q => q.visible && hitS(mid, q)); if (s) { sel = s.id; renderAll(); } }
+  if (!s) return;
+  selPt = null; drag = null; pinch = { a, b, pts: s.pts.map(p => [p[0], p[1]]) };
+}
+function movePinch() {
+  const s = selS(); if (!s || !pinch || fingers.size < 2) return;
+  const [a, b] = [...fingers.values()], W = state.out.w, H = state.out.h;
+  // worked out in output pixels so a twist keeps the shape's proportions
+  const v0 = [(pinch.b[0] - pinch.a[0]) * W, (pinch.b[1] - pinch.a[1]) * H], v1 = [(b[0] - a[0]) * W, (b[1] - a[1]) * H];
+  const l0 = Math.hypot(v0[0], v0[1]), l1 = Math.hypot(v1[0], v1[1]); if (l0 < 1 || l1 < 1) return;
+  const k = l1 / l0, an = Math.atan2(v1[1], v1[0]) - Math.atan2(v0[1], v0[0]), co = Math.cos(an) * k, si = Math.sin(an) * k;
+  const c0 = [(pinch.a[0] + pinch.b[0]) / 2 * W, (pinch.a[1] + pinch.b[1]) / 2 * H], c1 = [(a[0] + b[0]) / 2 * W, (a[1] + b[1]) / 2 * H];
+  s.pts = pinch.pts.map(p => { const x = p[0] * W - c0[0], y = p[1] * H - c0[1]; return [(c1[0] + x * co - y * si) / W, (c1[1] + x * si + y * co) / H]; });
+}
 over.addEventListener('pointerdown', e => {
-  const [px, py, r] = spos(e), s = selS(); over.setPointerCapture(e.pointerId);
+  const [px, py, r] = spos(e), s = selS();
+  try { over.setPointerCapture(e.pointerId); } catch (er) { }
+  if (e.pointerType === 'touch') { fingers.set(e.pointerId, [px, py]); if (fingers.size === 2) { startPinch(); return; } if (fingers.size > 2) return; }
   if (s) {
     let b = -1, bd = e.pointerType === 'touch' ? 26 : 14;
     s.pts.forEach((p, i) => { const dd = Math.hypot((p[0] - px) * r.width, (p[1] - py) * r.height); if (dd < bd) { bd = dd; b = i; } });
@@ -750,11 +772,36 @@ over.addEventListener('pointerdown', e => {
   else if (sel) { sel = null; selPt = null; renderAll(); }
 });
 over.addEventListener('pointermove', e => {
-  if (!drag) return; const [px, py] = spos(e), s = selS(); if (!s) return;
+  const [px, py] = spos(e);
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [px, py]);
+  if (pinch) { movePinch(); return; }
+  if (!drag) return; const s = selS(); if (!s) return;
   if (drag.pt != null) s.pts[drag.pt] = [px, py];
   else { const dx = px - drag.move[0], dy = py - drag.move[1]; s.pts = s.pts.map(p => [p[0] + dx, p[1] + dy]); drag.move = [px, py]; }
 });
-over.addEventListener('pointerup', () => { if (drag) save(); drag = null; });
+const liftFinger = e => { fingers.delete(e.pointerId); if (pinch) { if (fingers.size < 2) { pinch = null; save(); } return; } if (drag) save(); drag = null; };
+over.addEventListener('pointerup', liftFinger);
+over.addEventListener('pointercancel', liftFinger);
+// Moves the selected point, or the whole selected shape, by output pixels.
+function nudge(dx, dy) {
+  const s = selS(); if (!s) return false; dx /= state.out.w; dy /= state.out.h;
+  if (selPt != null && s.pts[selPt]) s.pts[selPt] = [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]; else s.pts = s.pts.map(p => [p[0] + dx, p[1] + dy]);
+  return true;
+}
+// Buttons on the preview: make it fill the screen, and nudge arrows (hold one to keep moving).
+function stageTools() {
+  if (OUTPUT || $('tools')) return;
+  const hold = (label, dx, dy, title) => {
+    const b = h('button', { class: 'tool', title }, label); let t = null, n = 0;
+    const stop = () => { if (t) { clearTimeout(t); t = null; save(); } };
+    const step = () => { n++; if (!nudge(dx * (n > 12 ? 5 : 1), dy * (n > 12 ? 5 : 1))) toast('Tap a shape first'); t = setTimeout(step, n === 1 ? 350 : 60); };
+    b.addEventListener('pointerdown', e => { e.preventDefault(); stop(); n = 0; step(); });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stop);
+    return b;
+  };
+  const big = h('button', { class: 'tool', title: 'Make the preview fill the screen', onclick: () => { const on = document.body.classList.toggle('big'); big.textContent = on ? '✕' : '⤢'; layoutStage(); } }, '⤢');
+  stage.appendChild(h('div', { id: 'tools' }, hold('◀', -1, 0, 'Nudge left'), hold('▲', 0, -1, 'Nudge up'), hold('▼', 0, 1, 'Nudge down'), hold('▶', 1, 0, 'Nudge right'), big));
+}
 window.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   const s = selS(), k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -802,7 +849,7 @@ try {
     if (OUTPUT) setInterval(() => { if (state.media.some(m => !mediaRT.has(m.id))) restoreMedia(); }, 1500); // files the editor just added
   }
   if (!state.surfaces.length && !OUTPUT) { const s = newSurface('quad'); state.surfaces.push(s); sel = s.id; }
-  layoutStage(); renderAll(); restoreMedia(); requestAnimationFrame(frame);
+  stageTools(); layoutStage(); renderAll(); restoreMedia(); requestAnimationFrame(frame);
   if (PLUGIN) tell('lfReady', { from: OUTPUT ? 'output' : 'editor' });
   // the Lightfold Link plugin (AUv3) reports in through the app
   window.lightfoldLink = d => { audio.link(d); if (d.midi) for (const m of d.midi) midi.feed(m[0], m[1], m[2]); };

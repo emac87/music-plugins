@@ -10,6 +10,8 @@ aside{background:var(--panel);overflow:auto;padding:10px 12px 40px;border-right:
 #right{border-right:0;border-left:1px solid var(--line)}
 #stage{position:relative;display:grid;place-items:center;min-height:240px;background:repeating-conic-gradient(#0e1118 0 25%,#0b0d12 0 50%) 0 0/24px 24px;overflow:hidden}
 #stage canvas{grid-area:1/1;touch-action:none}
+#view{position:relative;z-index:0}
+#over{position:relative;z-index:1}
 #view{background:#000;box-shadow:0 0 0 1px var(--line),0 12px 40px #000a}
 h3{margin:16px 0 6px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
 h3:first-child{margin-top:2px}
@@ -93,3 +95,9 @@ body.present header,body.present aside,body.present #over,body.present #toast,bo
 body.present main{display:block}
 body.present #stage{position:fixed;inset:0;background:#000}
 body.present #view{position:fixed;inset:0;width:100vw!important;height:100vh!important;box-shadow:none;object-fit:contain}
+
+/* preview tools: nudge arrows and fill-the-screen */
+#tools{position:absolute;right:8px;bottom:8px;z-index:3;display:flex;gap:6px}
+#tools .tool{width:36px;height:36px;padding:0;border-radius:9px;background:#000a;border:1px solid var(--line);color:#fff;font-size:15px;touch-action:none;-webkit-user-select:none;user-select:none}
+body.big #stage{position:fixed;inset:0;z-index:12;height:auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+body.present #tools,body.output #tools{display:none!important}
