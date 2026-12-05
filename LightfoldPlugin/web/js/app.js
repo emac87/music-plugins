@@ -73,6 +73,26 @@ function newSurface(kind = 'quad') {
   if (kind === 'outline') { s.kind = 'outline'; s.line = defLine(); s.pts = [[.3 + o, .75], [.3 + o, .42], [.5 + o, .24], [.7 + o, .42], [.7 + o, .75]]; }
   return s;
 }
+// A box (3D object): three ordinary surfaces, one per face the projector can see, that share their corners.
+// Each face is a flat picture seen at an angle, which is exactly what a quad surface draws, so every face fits the real box.
+const mates = s => s && s.box ? state.surfaces.filter(q => q.box && q.box.id === s.box.id) : s ? [s] : [];
+const samePt = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+// Moves one corner; the faces next to it that share that corner follow.
+function movePt(s, i, np) {
+  const old = s.pts[i];
+  for (const q of mates(s)) q.pts.forEach((p, j) => { if (q !== s && samePt(p, old)) q.pts[j] = [np[0], np[1]]; });
+  s.pts[i] = [np[0], np[1]];
+}
+function newBox() {
+  const n = state.surfaces.filter(q => q.box && q.box.face === 0).length + 1, id = uid(), a = state.out.h / state.out.w;
+  const r = .3, dx = r * .866 * a, o = ((n - 1) % 4) * .05, cx = .5 + o, cy = .5 + o;
+  const T = [cx, cy - r], B = [cx, cy + r], C = [cx, cy], TL = [cx - dx, cy - r / 2], TR = [cx + dx, cy - r / 2], BL = [cx - dx, cy + r / 2], BR = [cx + dx, cy + r / 2];
+  const faces = [['top', [T, TR, TL, C], 'plasma'], ['left', [TL, C, BL, B], 'tunnel'], ['right', [C, TR, B, BR], 'rainbow']];
+  return faces.map(([name, pts, vis], face) => {
+    const f = newSurface('quad'); f.name = 'Box ' + n + ' ' + name; f.pts = pts.map(p => [p[0], p[1]]); f.box = { id, face, n };
+    const v = visById[vis] || visById.plasma; f.src.visual = v.id; f.src.p.c1 = v.c1; f.src.p.c2 = v.c2; return f;
+  });
+}
 const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(c => c != null && c !== false));
 const selS = () => state.surfaces.find(s => s.id === sel);
 let saveT = 0;
@@ -564,7 +584,7 @@ function renderLeft() {
   const add = kind => { const s = newSurface(kind); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); };
   fill(L,
     h('h3', {}, 'Surfaces'),
-    h('div', { class: 'btns' }, btn('+ Quad', () => add('quad')), btn('+ Triangle', () => add('tri')), btn('+ Circle', () => add('circle')), btn('+ Shape', () => add('free')), btn('+ Outline', () => add('outline'))),
+    h('div', { class: 'btns' }, btn('+ Quad', () => add('quad')), btn('+ Triangle', () => add('tri')), btn('+ Circle', () => add('circle')), btn('+ Shape', () => add('free')), btn('+ Outline', () => add('outline')), btn('+ Box (3D)', () => { const f = newBox(); state.surfaces.push(...f); sel = f[0].id; selPt = null; renderAll(); save(); toast('Box added: drag its 7 corners onto the corners of the real box'); })),
     list.length ? list.map(s => h('div', { class: 'item' + (s.id === sel ? ' sel' : ''), onclick: () => { sel = s.id; selPt = null; renderAll(); } },
       h('input', { type: 'checkbox', checked: s.visible, title: 'Show or hide', onclick: e => e.stopPropagation(), onchange: e => { s.visible = e.target.checked; save(); } }),
       h('span', { class: 'grow' }, s.name),
@@ -637,6 +657,12 @@ function renderRight() {
   const dims = [1, 2, 3, 4, 5, 6, 8];
   fill(Rp,
     h('input', { class: 'title', value: s.name, onchange: e => { s.name = e.target.value; renderLeft(); save(); } }),
+    s.box ? [h('h3', {}, 'Box (3D object)'),
+      h('p', { class: 'hint' }, 'This is one face of a box. Drag the corners onto the real box: corners shared with the next face move together. Tap another face in the preview to set what it shows.'),
+      h('div', { class: 'btns' },
+        btn('Same look on all faces', () => { for (const q of mates(s)) if (q !== s) lookOf(q, s); save(); toast('All faces of the box now show this') }),
+        btn('Unlink this face', () => { delete s.box; renderAll(); save(); }),
+        btn('Delete whole box', async () => { if (!await ask('Delete all faces of this box?')) return; const m = mates(s); state.surfaces = state.surfaces.filter(x => !m.includes(x)); m.forEach(x => { R.drop(x.id); maskRT.delete(x.id); state.midi = state.midi.filter(k => k.target.id !== x.id); }); sel = null; renderAll(); save(); }, 'danger'))] : null,
     h('h3', {}, 'Shows'),
     select('Source', src.type, [['visual', 'Built-in visual'], ['media', 'Video or image'], ...(HOST ? [['lightshow', 'Lightshow visual']] : []), ['camera', 'Live camera'], ['screen', 'Screen or window'], ['none', 'Nothing']], setType),
     srcUI,
@@ -665,7 +691,7 @@ function renderRight() {
     slider('Left', s.edge, 'l', 0, .5, .005), slider('Right', s.edge, 'r', 0, .5, .005), slider('Top', s.edge, 't', 0, .5, .005), slider('Bottom', s.edge, 'b', 0, .5, .005), slider('Curve', s.edge, 'gamma', .4, 3, .05),
     h('h3', {}, 'Colour'),
     slider('Brightness', s, 'bri', 0, 2, .01), slider('Contrast', s, 'con', 0, 2, .01), slider('Saturation', s, 'sat', 0, 2, .01),
-    h('div', { class: 'btns' }, btn('Duplicate', () => { const d = clone(s); d.id = uid(); d.name = s.name + ' copy'; d.pts = d.pts.map(p => [p[0] + .03, p[1] + .03]); state.surfaces.push(d); sel = d.id; renderAll(); save(); }),
+    h('div', { class: 'btns' }, btn('Duplicate', () => { const d = clone(s); d.id = uid(); delete d.box; d.name = s.name + ' copy'; d.pts = d.pts.map(p => [p[0] + .03, p[1] + .03]); state.surfaces.push(d); sel = d.id; renderAll(); save(); }),
       btn('Delete surface', async () => { if (!await ask('Delete ' + s.name + '?')) return; state.surfaces = state.surfaces.filter(x => x !== s); state.midi = state.midi.filter(m => m.target.id !== s.id); R.drop(s.id); maskRT.delete(s.id); sel = null; renderAll(); save(); }, 'danger')));
 }
 function outlinePanel(Rp, s) {
@@ -726,9 +752,11 @@ function outline(s) {
 }
 function drawOverlay() {
   const x = over.getContext('2d'), W = over.width, H = over.height, d = window.devicePixelRatio || 1; x.clearRect(0, 0, W, H);
+  const cur = selS(), boxSel = cur && cur.box ? cur.box.id : null;
   for (const s of state.surfaces) {
     const on = s.id === sel; if (!on && !s.visible) continue;
-    x.strokeStyle = on ? '#ffd23f' : 'rgba(255,255,255,.35)'; x.lineWidth = (on ? 2 : 1) * d; x.beginPath();
+    const kin = !on && boxSel && s.box && s.box.id === boxSel;
+    x.strokeStyle = on ? '#ffd23f' : kin ? 'rgba(255,210,63,.6)' : 'rgba(255,255,255,.35)'; x.lineWidth = (on ? 2 : 1) * d; x.beginPath();
     outline(s).forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](p[0] * W, p[1] * H)); if (s.kind !== 'outline' || s.line.closed) x.closePath(); x.stroke();
     if (on) s.pts.forEach((p, i) => { x.fillStyle = i === selPt ? '#ffd23f' : '#fff'; x.strokeStyle = '#000'; x.lineWidth = 1.5 * d; x.beginPath(); x.arc(p[0] * W, p[1] * H, (i === selPt ? 8 : 6) * d, 0, 7); x.fill(); x.stroke(); });
   }
@@ -746,7 +774,7 @@ function startPinch() {
   let s = selS();
   if (!s) { s = [...state.surfaces].reverse().find(q => q.visible && hitS(mid, q)); if (s) { sel = s.id; renderAll(); } }
   if (!s) return;
-  selPt = null; drag = null; pinch = { a, b, pts: s.pts.map(p => [p[0], p[1]]) };
+  selPt = null; drag = null; pinch = { a, b, all: mates(s).map(q => [q, q.pts.map(p => [p[0], p[1]])]) };
 }
 function movePinch() {
   const s = selS(); if (!s || !pinch || fingers.size < 2) return;
@@ -756,7 +784,7 @@ function movePinch() {
   const l0 = Math.hypot(v0[0], v0[1]), l1 = Math.hypot(v1[0], v1[1]); if (l0 < 1 || l1 < 1) return;
   const k = l1 / l0, an = Math.atan2(v1[1], v1[0]) - Math.atan2(v0[1], v0[0]), co = Math.cos(an) * k, si = Math.sin(an) * k;
   const c0 = [(pinch.a[0] + pinch.b[0]) / 2 * W, (pinch.a[1] + pinch.b[1]) / 2 * H], c1 = [(a[0] + b[0]) / 2 * W, (a[1] + b[1]) / 2 * H];
-  s.pts = pinch.pts.map(p => { const x = p[0] * W - c0[0], y = p[1] * H - c0[1]; return [(c1[0] + x * co - y * si) / W, (c1[1] + x * si + y * co) / H]; });
+  for (const [q, pts] of pinch.all) q.pts = pts.map(p => { const x = p[0] * W - c0[0], y = p[1] * H - c0[1]; return [(c1[0] + x * co - y * si) / W, (c1[1] + x * si + y * co) / H]; });
 }
 over.addEventListener('pointerdown', e => {
   const [px, py, r] = spos(e), s = selS();
@@ -776,8 +804,8 @@ over.addEventListener('pointermove', e => {
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [px, py]);
   if (pinch) { movePinch(); return; }
   if (!drag) return; const s = selS(); if (!s) return;
-  if (drag.pt != null) s.pts[drag.pt] = [px, py];
-  else { const dx = px - drag.move[0], dy = py - drag.move[1]; s.pts = s.pts.map(p => [p[0] + dx, p[1] + dy]); drag.move = [px, py]; }
+  if (drag.pt != null) movePt(s, drag.pt, [px, py]);
+  else { const dx = px - drag.move[0], dy = py - drag.move[1]; for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]); drag.move = [px, py]; }
 });
 const liftFinger = e => { fingers.delete(e.pointerId); if (pinch) { if (fingers.size < 2) { pinch = null; save(); } return; } if (drag) save(); drag = null; };
 over.addEventListener('pointerup', liftFinger);
@@ -785,7 +813,7 @@ over.addEventListener('pointercancel', liftFinger);
 // Moves the selected point, or the whole selected shape, by output pixels.
 function nudge(dx, dy) {
   const s = selS(); if (!s) return false; dx /= state.out.w; dy /= state.out.h;
-  if (selPt != null && s.pts[selPt]) s.pts[selPt] = [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]; else s.pts = s.pts.map(p => [p[0] + dx, p[1] + dy]);
+  if (selPt != null && s.pts[selPt]) movePt(s, selPt, [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]); else for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]);
   return true;
 }
 // Buttons on the preview: make it fill the screen, and nudge arrows (hold one to keep moving).
@@ -807,7 +835,7 @@ window.addEventListener('keydown', e => {
   const s = selS(), k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (k && s) {
     e.preventDefault(); const m = e.shiftKey ? 10 : 1, dx = k[0] * m / state.out.w, dy = k[1] * m / state.out.h;
-    if (selPt != null) s.pts[selPt] = [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]; else s.pts = s.pts.map(p => [p[0] + dx, p[1] + dy]); save();
+    if (selPt != null) movePt(s, selPt, [s.pts[selPt][0] + dx, s.pts[selPt][1] + dy]); else for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]); save();
   } else if (e.key === 'Escape') { closePresets();
   } else if (e.key === 't' || e.key === 'T') { state.test = !state.test; renderTop(); save(); }
 });
