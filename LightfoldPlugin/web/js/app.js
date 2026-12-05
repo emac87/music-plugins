@@ -482,9 +482,48 @@ async function renderTop() {
       h('span', { class: 'meter' }, h('i', { id: 'lvl' })), h('span', { id: 'beat', class: 'beat' }), h('span', { id: 'link', class: 'linkon', hidden: true }, 'Link')),
     h('div', { class: 'grp' },
       midi.supported ? btn(midi.on ? 'MIDI on' : 'Turn on MIDI', async () => { if (!midi.on) { try { await midi.start(); toast(midi.names.length ? 'MIDI: ' + midi.names.join(', ') : midi.native ? 'MIDI is on.' : 'MIDI is on. No controller found yet.'); } catch (e) { toast('MIDI was not allowed'); } } renderAll(); }, midi.on ? 'on' : '') : null,
+      PLUGIN ? null : Object.assign(btn(recLabel(), toggleRecord, rec ? 'rec' : ''), { id: 'recBtn', title: 'Record the output as a video file' }),
       btn('Export', exportProject), btn('Import', () => $('importFile').click()),
       btn('New', async () => { if (await ask('Start a new empty project? The current one will be cleared.')) { state.surfaces.forEach(s => R.drop(s.id)); state = blank(); sel = null; layoutStage(); renderAll(); save(); } })));
 }
+// Record what the output shows (with the sound Lightfold hears) into a video file.
+let rec = null;
+function recType() {
+  if (!window.MediaRecorder || !view.captureStream) return null;
+  for (const t of ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'])
+    if (MediaRecorder.isTypeSupported(t)) return t;
+  return '';
+}
+function recLabel() { if (!rec) return '● Record'; const t = Math.floor((performance.now() - rec.at) / 1000); return '■ ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+function toggleRecord() {
+  if (rec) { try { rec.mr.stop(); } catch (e) { } return; }
+  const type = recType(); if (type === null) { toast('Recording is not available in this browser.'); return; }
+  let mr, sound = false;
+  try {
+    const st = view.captureStream(30);
+    try { audio.tap().getAudioTracks().forEach(t => { st.addTrack(t); sound = true; }); } catch (e) { }
+    const bits = Math.max(4e6, Math.min(40e6, state.out.w * state.out.h * 6));
+    mr = new MediaRecorder(st, Object.assign({ videoBitsPerSecond: bits, audioBitsPerSecond: 192000 }, type ? { mimeType: type } : {}));
+  } catch (e) { audio.untap(); toast('Recording could not start: ' + e.message); return; }
+  const r = rec = { mr, chunks: [], at: performance.now(), size: 0 };
+  mr.ondataavailable = e => { if (e.data && e.data.size) { r.chunks.push(e.data); r.size += e.data.size; } };
+  mr.onerror = e => { toast('Recording stopped: ' + ((e.error && e.error.message) || 'error')); };
+  mr.onstop = () => {
+    clearInterval(r.tick); audio.untap(); mr.stream.getVideoTracks().forEach(t => t.stop()); rec = null; renderTop();
+    if (!r.size) { toast('Nothing was recorded.'); return; }
+    const mt = (mr.mimeType || type || 'video/webm').split(';')[0], ext = mt.includes('mp4') ? 'mp4' : 'webm';
+    const d = new Date(), p2 = n => String(n).padStart(2, '0');
+    const name = 'lightfold-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + '.' + ext;
+    const url = URL.createObjectURL(new Blob(r.chunks, { type: mt }));
+    h('a', { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast('Saved ' + name + ' (' + (r.size / 1048576).toFixed(1) + ' MB) to your downloads.');
+  };
+  mr.start(1000);
+  r.tick = setInterval(() => { const b = $('recBtn'); if (b) b.textContent = recLabel(); }, 500);
+  toast(sound && audio.on ? 'Recording the output with sound. Tap the timer to stop.' : 'Recording the output. No sound is playing in Lightfold, so the video will be silent unless you start some.');
+  renderTop();
+}
+window.addEventListener('beforeunload', () => { if (rec) try { rec.mr.stop(); } catch (e) { } });
 function exportProject() {
   const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' })), download: 'lightfold-project.json' });
   a.click(); toast('Project exported. Videos and images stay in this browser and are not inside the file.');

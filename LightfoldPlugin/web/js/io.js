@@ -25,6 +25,9 @@ export class Audio {
     }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => { });
   }
+  // The sound Lightfold is hearing (music file or audio input), as a stream a recording can take.
+  tap() { this.prime(); if (!this.out) { this.out = this.ctx.createMediaStreamDestination(); this.an.connect(this.out); } return this.out.stream; }
+  untap() { if (this.out) { try { this.an.disconnect(this.out); } catch (e) { } this.out = null; } }
   async start(deviceId) { // microphone or any audio input
     if (!navigator.mediaDevices) throw new Error('this app has no audio input here');
     const st = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });

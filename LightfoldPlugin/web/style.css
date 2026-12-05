@@ -20,6 +20,7 @@ button.primary{background:var(--acc);border-color:var(--acc);color:#16130a;font-
 button.on{border-color:var(--cool);color:var(--cool)}
 button.hot{background:var(--bad);border-color:var(--bad);color:#fff}
 button.danger{color:var(--bad)}
+button.rec{border-color:#ff4d5e;color:#ff4d5e;font-variant-numeric:tabular-nums}
 button.mini{padding:2px 6px;font-size:11px}
 :focus-visible{outline:2px solid var(--cool);outline-offset:1px}
 .btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;align-items:center}
