@@ -1,11 +1,22 @@
 // Audio analysis, MIDI input and media storage.
 
+// EQ on what the visuals react to (not on the sound you hear): eight bands, deep bass to high treble, each -12..12 dB.
+export const EQ_FREQS = [60, 150, 400, 1000, 2400, 5000, 9000, 14000];
+export function eqCurve(eq, f) { // dB at a frequency: straight lines between the bands on a log scale
+  if (f <= EQ_FREQS[0]) return eq[0]; if (f >= EQ_FREQS[7]) return eq[7];
+  for (let k = 0; k < 7; k++) if (f < EQ_FREQS[k + 1]) return eq[k] + (eq[k + 1] - eq[k]) * Math.log(f / EQ_FREQS[k]) / Math.log(EQ_FREQS[k + 1] / EQ_FREQS[k]);
+  return eq[7];
+}
 export class Audio {
   constructor() {
     this.on = false; this.mode = null; this.name = ''; this.bass = this.mid = this.treb = this.level = this.beat = 0;
     this.beats = 0; this.sens = 1; this.spec = new Uint8Array(128).fill(0);
     this.spec.fill(128, 64); this._avg = 0; this._last = 0; this._clock = 0; this._bt = 0; this._m = [.3, .3, .3, .3]; this._prev = new Uint8Array(16);
   }
+  setEQ(g) { this.eq = g.slice(0, 8); this._eqOff = null; }
+  // the frequency of one of the 64 spectrum bars
+  barHz(i) { if (this.hosted) return 40 * Math.pow(400, i / 64);      // Lightshow's bars run evenly from 40 Hz to 16 kHz
+    return (1 + Math.floor(Math.pow(i / 63, 1.6) * 150)) * ((this.ctx && this.ctx.sampleRate) || 44100) / 1024; }
   // Values sent by the Lightfold Link plugin running in a music app on the same device.
   link(d) { this.ext = { b: d.b || 0, m: d.m || 0, t: d.t || 0, l: d.l || 0, pos: d.pos, play: d.play, at: performance.now() }; }
   // Levels handed over by the Lightshow app when Lightfold runs inside it (already levelled, 0 to 1).
@@ -74,6 +85,10 @@ export class Audio {
     const live = this.on && !this.paused;
     if (live) {
       const f = this.f, w = this.w; this.an.getByteFrequencyData(f); this.an.getByteTimeDomainData(w);
+      if (this.eq && this.eq.some(v => v)) { // the analyser's bytes run over 70 dB, so a dB is 255/70 of a step
+        if (!this._eqOff) { this._eqOff = new Float32Array(256); for (let i = 0; i < 256; i++) this._eqOff[i] = eqCurve(this.eq, i * this.ctx.sampleRate / 1024) * 255 / 70; }
+        for (let i = 1; i < 256; i++) if (f[i]) f[i] = Math.max(0, Math.min(255, f[i] + this._eqOff[i]));
+      }
       const raw = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += f[i]; return s / (b - a) / 255; };
       const rel = (k, v) => this._rel(k, v, dt);
       this.bass = rel(0, raw(1, 6)); this.mid = rel(1, raw(6, 45)); this.treb = rel(2, raw(45, 200)); this.level = rel(3, raw(1, 200));

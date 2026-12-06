@@ -1,7 +1,7 @@
 import { Renderer, evalWarp, resampleGrid, hex, primGeo, packGeo, unpackGeo, loadModelFile, project, startCam, affCam, fitFlat, solveCam, camCentre, hull, libGeo } from './gl.js';
 import { MODELS } from './models.js';
 import { VIS, visById } from './visuals.js';
-import { Audio, Midi, Store } from './io.js';
+import { Audio, Midi, Store, EQ_FREQS, eqCurve } from './io.js';
 import { SHOWS, LOOKS } from './presets.js';
 
 const KEY = 'lightfold.project.v1';
@@ -610,6 +610,54 @@ function openPresets() {
     h('div', {}, h('div', { class: 'shead' }, h('b', {}, 'Presets'), h('div', { class: 'tabs' }, tab('shows', 'Shows'), tab('looks', 'Looks'), tab('mine', 'Yours')), h('button', { onclick: closePresets, title: 'Close' }, '✕')), body)));
 }
 
+// ---------- EQ: shapes what the visuals react to, with the live frequencies behind the curve ----------
+const EQ_KEY = 'lightfold.eq.v1';
+const EQ_SETS = [['Flat', [0, 0, 0, 0, 0, 0, 0, 0]], ['Bass boost', [9, 7, 2, 0, 0, 0, 0, 0]], ['Kick focus', [11, 5, -4, -6, -6, -7, -8, -8]], ['Vocal', [-7, -4, 2, 6, 6, 2, -2, -4]],
+  ['Treble sparkle', [-2, -2, 0, 0, 2, 5, 8, 10]], ['Smile', [8, 4, 0, -4, -4, 0, 4, 8]], ['Mids only', [-10, -5, 3, 6, 6, 3, -5, -10]], ['Less bass', [-11, -8, -2, 0, 0, 0, 0, 0]], ['Quiet room', [4, 4, 4, 5, 6, 7, 8, 8]]];
+let eqState = { gains: [0, 0, 0, 0, 0, 0, 0, 0], mine: [] };
+try { const e = JSON.parse(localStorage.getItem(EQ_KEY)); if (e && e.gains && e.gains.length === 8) eqState = { gains: e.gains, mine: e.mine || [] }; } catch (e) { }
+audio.setEQ(eqState.gains);
+const eqKeep = () => { audio.setEQ(eqState.gains); try { localStorage.setItem(EQ_KEY, JSON.stringify(eqState)); } catch (e) { } };
+function openEQ() {
+  closePresets();
+  const cv = h('canvas', { class: 'eqv' }), LO = 40, HI = 16000, X = f => Math.log(f / LO) / Math.log(HI / LO), same = g => g.every((v, i) => v === eqState.gains[i]);
+  const Y = (db, H) => (.5 - db / 30) * (H - 18);
+  const draw = () => {
+    if (!cv.isConnected) return; requestAnimationFrame(draw);
+    const d = window.devicePixelRatio || 1, r = cv.getBoundingClientRect(), W = cv.width = Math.round(r.width * d), H = cv.height = Math.round(r.height * d), x = cv.getContext('2d'), P = H - 18 * d;
+    x.fillStyle = '#05070c'; x.fillRect(0, 0, W, P);
+    for (let i = 0; i < 64; i++) { // the music, right now, each bar at its own pitch
+      const a = Math.max(0, X(audio.barHz(i))), b = Math.min(1, X(audio.barHz(i + 1))), v = audio.spec[i] / 255; if (b <= 0 || a >= 1) continue;
+      x.fillStyle = `hsla(${200 + i * 2},85%,60%,.6)`; x.fillRect(a * W + 1, P - v * P, Math.max(1, (b - a) * W - 2), v * P);
+    }
+    x.strokeStyle = '#ffffff40'; x.setLineDash([4 * d, 4 * d]); x.beginPath(); x.moveTo(0, Y(0, H / d) * d); x.lineTo(W, Y(0, H / d) * d); x.stroke(); x.setLineDash([]);
+    x.strokeStyle = '#ffd23f'; x.lineWidth = 2.5 * d; x.beginPath();
+    for (let k = 0; k <= 60; k++) { const f = LO * Math.pow(HI / LO, k / 60), px = k / 60 * W, py = Y(eqCurve(eqState.gains, f), H / d) * d; k ? x.lineTo(px, py) : x.moveTo(px, py); } x.stroke();
+    x.font = 10 * d + 'px sans-serif'; x.textAlign = 'center';
+    EQ_FREQS.forEach((f, k) => { const px = X(f) * W, py = Y(eqState.gains[k], H / d) * d; x.fillStyle = '#ffd23f'; x.strokeStyle = '#000'; x.lineWidth = 1.5 * d; x.beginPath(); x.arc(px, py, 9 * d, 0, 7); x.fill(); x.stroke();
+      x.fillStyle = '#9aa3b5'; x.fillText(f >= 1000 ? f / 1000 + 'k' : f, px, H - 5 * d); });
+  };
+  let band = -1;
+  const drag = e => { const r = cv.getBoundingClientRect(), db = (.5 - (e.clientY - r.top) / (r.height - 18)) * 30; eqState.gains[band] = Math.max(-12, Math.min(12, Math.round(db * 2) / 2)); eqKeep(); };
+  cv.addEventListener('pointerdown', e => { const r = cv.getBoundingClientRect(), px = (e.clientX - r.left) / r.width; let bd = 9; EQ_FREQS.forEach((f, k) => { const dd = Math.abs(X(f) - px); if (dd < bd) { bd = dd; band = k; } }); try { cv.setPointerCapture(e.pointerId); } catch (er) { } drag(e); });
+  cv.addEventListener('pointermove', e => { if (band >= 0 && (e.buttons || e.pointerType === 'touch')) drag(e); });
+  const up = () => { if (band >= 0) { band = -1; openEQ(); } }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const use = g => { eqState.gains = [...g]; eqKeep(); openEQ(); };
+  const custom = !EQ_SETS.some(p => same(p[1])) && !eqState.mine.some(p => same(p.gains));
+  document.body.append(h('div', { id: 'presets', class: 'sheet', onclick: e => { if (e.target.id === 'presets') closePresets(); } },
+    h('div', {}, h('div', { class: 'shead' }, h('b', {}, 'Sound EQ'), h('div', { class: 'tabs' }), h('button', { onclick: closePresets, title: 'Close' }, '✕')),
+      h('p', { class: 'hint' }, HOST ? 'Inside Lightshow the sound comes from Lightshow, already shaped by its own Sound EQ (hold the screen there). This EQ is for Lightfold on its own.'
+        : 'Shapes what the visuals react to, not the sound you hear. Drag the dots up for more reaction to that part of the sound, down for less. The bars are the music right now' + (audio.on ? '.' : ' (turn on Listen to audio or play a music file to see them move).')),
+      cv,
+      h('h3', {}, 'Sound presets'),
+      h('div', { class: 'btns' }, EQ_SETS.map(p => btn(p[0], () => use(p[1]), same(p[1]) ? 'on' : ''))),
+      h('h3', {}, 'Yours'),
+      h('div', { class: 'btns' }, eqState.mine.map(p => [btn(p.name, () => use(p.gains), same(p.gains) ? 'on' : ''), btn('✕', () => { eqState.mine = eqState.mine.filter(q => q !== p); eqKeep(); openEQ(); }, 'mini')]),
+        custom ? btn('Save this EQ as mine', () => { eqState.mine.push({ name: 'My EQ ' + (eqState.mine.length + 1), gains: [...eqState.gains] }); eqKeep(); openEQ(); }, 'primary') : null,
+        !eqState.mine.length && !custom ? h('span', { class: 'hint' }, 'Drag the dots to make your own, then save it here.') : null))));
+  requestAnimationFrame(draw);
+}
+
 // ---------- top bar ----------
 async function renderTop() {
   const devs = audio.mode === 'in' ? await audio.devices() : [];
@@ -625,6 +673,7 @@ async function renderTop() {
       btn(audio.mode === 'in' ? 'Listening' : 'Listen to audio', async () => { if (audio.mode === 'in') audio.stop(); else { audio.prime(); try { await audio.start(); } catch (e) { toast('No audio input: ' + e.message); } } renderTop(); }, audio.mode === 'in' ? 'on' : ''),
       btn(audio.mode === 'file' ? '■ ' + audio.name.slice(0, 18) : 'Play music file', () => { if (audio.mode === 'file') { audio.stop(); renderTop(); } else { audio.prime(); addFiles.target = null; $('musicFile').click(); } }, audio.mode === 'file' ? 'on' : ''),
       audio.mode === 'file' ? btn('⏯', () => audio.toggle(), 'mini') : null,
+      btn('EQ', openEQ, eqState.gains.some(v => v) ? 'on' : ''),
       audio.mode === 'in' && devs.length > 1 ? h('select', { onchange: async e => { try { await audio.start(e.target.value); } catch (er) { toast(er.message); } } }, devs.map(d => h('option', { value: d.deviceId }, d.label || 'Input'))) : null,
       audio.on ? h('label', { class: 'row tight' }, 'Sens', h('input', { type: 'range', min: .3, max: 3, step: .05, value: audio.sens, oninput: e => { audio.sens = +e.target.value; } })) : h('label', { class: 'row tight', title: 'Used when audio is off. 0 turns it off.' }, 'BPM', num(state.bpm, v => { state.bpm = Math.max(0, v); save(); })),
       h('span', { class: 'meter' }, h('i', { id: 'lvl' })), h('span', { id: 'beat', class: 'beat' }), h('span', { id: 'link', class: 'linkon', hidden: true }, 'Link')),
