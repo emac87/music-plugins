@@ -149,7 +149,7 @@ if(d>0.)col=cubeCol(R*(ro-C)+R*rd*d,n,s,R,c1,c2);` },
   { id: 'blackhole', name: 'Black hole', group: 'Spells', c1: '#ff9a3d', c2: '#7a2bff',
     body: `float r=length(p)+1e-4,a=atan(p.y,p.x),R=.3*scale*(1.+.12*react*bass);
 vec2 lp=p*(1.+R*R*1.6/(r*r));float st=step(.992,hash(floor(lp*34.)))*smoothstep(R*1.2,R*2.4,r);
-float sw=fbm(vec2(a*1.6+t*1.2+2.4*R/r,r*5.-t*1.6));float disk=exp(-pow((r-R*1.75)/(R*.75),2.));
+float sa=a+t*.7+2.4*R/r;float sw=fbm(vec2(cos(sa),sin(sa))*1.7+vec2(r*3.5-t*1.2,3.));float disk=exp(-pow((r-R*1.75)/(R*.75),2.));
 float tilt=exp(-pow(p.y/(R*.22),2.))*smoothstep(R*3.4,R*1.1,abs(p.x))*smoothstep(R*.9,R*1.3,r);
 col=vec3(st)*.8+mix(c2,c1,sw)*disk*(.5+1.3*sw)+c1*tilt*(.7+.6*sw)+vec3(1.,.95,.85)*smoothstep(.03*scale,0.,abs(r-R*1.07))*(1.+react*beat);
 col*=smoothstep(R*.96,R*1.04,r);` },
