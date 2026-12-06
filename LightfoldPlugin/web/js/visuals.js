@@ -2,12 +2,18 @@
 export const PRELUDE = `precision highp float;
 varying vec2 v_uv;
 uniform float t,bass,mid,treb,level,beat,react,scale,aspect;
-uniform vec3 c1,c2;
+uniform vec3 c1,c2,eye;
 uniform sampler2D spec;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
 float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*noise(p);p*=2.03;a*=.5;}return s;}
+// 3D helpers: turning, and where a ray meets a cube of half-size s (returns distance, or -1.; n = the side it hit)
+mat3 turn(float a,float b){float ca=cos(a),sa=sin(a),cb=cos(b),sb=sin(b);return mat3(ca,0.,-sa,0.,1.,0.,sa,0.,ca)*mat3(1.,0.,0.,0.,cb,sb,0.,-sb,cb);}
+float boxHit(vec3 o,vec3 d,float s,out vec3 n){d+=1e-5;vec3 a=(-s-o)/d,b=(s-o)/d,tn=min(a,b),tf=max(a,b);float t0=max(tn.x,max(tn.y,tn.z)),t1=min(tf.x,min(tf.y,tf.z));
+ n=vec3(0.);if(t0>t1||t0<0.)return -1.;n=tn.x>tn.y&&tn.x>tn.z?vec3(-sign(d.x),0.,0.):(tn.y>tn.z?vec3(0.,-sign(d.y),0.):vec3(0.,0.,-sign(d.z)));return t0;}
+vec3 cubeCol(vec3 hp,vec3 n,float s,mat3 R,vec3 a,vec3 b){vec3 q=abs(hp)/s;float e=max(min(q.x,q.y),max(min(q.y,q.z),min(q.x,q.z)));vec3 wn=n*R;
+ float l=.25+.75*max(dot(wn,normalize(vec3(.4,.8,.6))),0.);return mix(mix(b,a,l),vec3(1.),smoothstep(.9,.97,e)*.8);}
 vec3 hsv(float h,float s,float v){vec3 k=clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);return v*mix(vec3(1.),k,s);}
 `;
 export const POSTLUDE = `
@@ -112,5 +118,32 @@ float x=(fbm(vec2(uv.y*4.*scale,seed*7.))-.5)*1.2+(hash(vec2(seed,4.))-.5)*aspec
 float d=abs(p.x-x);col=c2*(.3+I*.9)+c1*I*.012/(d+.004);` },
   { id: 'grid', name: 'Line grid', group: 'Basics', c1: '#ffffff', c2: '#000000',
     body: `vec2 g=abs(fract(vec2(uv.x*aspect,uv.y)*6.*scale+.5)-.5);col=mix(c2,c1,smoothstep(.03,.0,min(g.x,g.y)));` },
+  // ---- 3D shapes (drawn in real 3D inside the surface) ----
+  { id: 'cube3d', name: 'Spinning cube', group: '3D', c1: '#35e0ff', c2: '#2a1466',
+    body: `vec3 ro=vec3(0.,0.,3.2),rd=normalize(vec3(p.x,-p.y,-2.4));mat3 R=turn(t*.6,t*.42);float s=.62*scale*(1.+.18*react*beat);vec3 n;
+float d=boxHit(R*ro,R*rd,s,n);col=c2*.12*(1.-length(p)*.35);if(d>0.)col=cubeCol(R*ro+R*rd*d,n,s,R,c1,c2);` },
+  { id: 'orbs3d', name: 'Floating orbs', group: '3D', c1: '#ff4fa0', c2: '#1b2cff',
+    body: `vec3 ro=vec3(0.,0.,3.2),rd=normalize(vec3(p.x,-p.y,-2.4));float best=1e9;col=c2*.08;
+for(int i=0;i<6;i++){float f=float(i);vec3 c=vec3(cos(t*.5+f*1.3)*1.1,sin(t*.7+f*2.1)*.7,sin(t*.4+f)*.8)*scale;float r=.26*scale*(1.+.3*react*bass);
+ vec3 oc=ro-c;float b=dot(oc,rd),h=b*b-dot(oc,oc)+r*r;if(h>0.){float d=-b-sqrt(h);if(d>0.&&d<best){best=d;vec3 n=normalize(oc+rd*d);
+ col=mix(c2,c1,f/5.)*(.2+.8*max(dot(n,normalize(vec3(.4,.8,.6))),0.))+.35*pow(max(dot(n,-rd),0.),14.);}}}` },
+  // ---- depth illusions: drawn for one viewing spot, so a flat surface looks deep from there ----
+  { id: 'room3d', name: 'Deep room (illusion)', group: '3D', depth: true, c1: '#35e0ff', c2: '#0b1030',
+    body: `vec3 ro=vec3(eye.x*aspect,eye.y,eye.z),P=vec3(p.x,-p.y,0.),rd=normalize(P-ro)+1e-5;float D=2.*scale;
+float tx=((rd.x>0.?aspect:-aspect)-P.x)/rd.x,ty=((rd.y>0.?1.:-1.)-P.y)/rd.y,tz=-D/rd.z,tm=min(tx,min(ty,tz));vec3 h=P+rd*tm;
+vec2 g=tm==tz?h.xy:(tm==tx?h.yz:h.xz);vec2 q=abs(fract(g*2.+.5)-.5);float line=smoothstep(.05,0.,min(q.x,q.y));
+col=(mix(c2,c1,line*(.7+react*beat))+c2*.2)*(1.-.72*clamp(-h.z/D,0.,1.));
+vec3 bc=vec3(.35*aspect*sin(t*.7),.3*sin(t),-D*.5);float br=.28+.1*react*bass;vec3 oc=P-bc;float b=dot(oc,rd),hh=b*b-dot(oc,oc)+br*br;
+if(hh>0.){float ts=-b-sqrt(hh);if(ts>0.&&ts<tm){vec3 n=normalize(oc+rd*ts);col=c1*(.2+.8*max(dot(n,normalize(vec3(.3,.8,.6))),0.))+.3*pow(max(dot(n,-rd),0.),12.);}}` },
+  { id: 'tunnel3d', name: 'Deep tunnel (illusion)', group: '3D', depth: true, c1: '#ffd23f', c2: '#14002b',
+    body: `vec3 ro=vec3(eye.x*aspect,eye.y,eye.z),P=vec3(p.x,-p.y,0.),rd=normalize(P-ro)+1e-5;
+float tx=((rd.x>0.?aspect:-aspect)-P.x)/rd.x,ty=((rd.y>0.?1.:-1.)-P.y)/rd.y,tm=min(tx,ty);vec3 h=P+rd*tm;
+float ring=smoothstep(.42,.5,abs(fract(h.z*.6*scale+t*.6)-.5)*2.);float along=tm==tx?h.y:h.x;float rib=smoothstep(.06,0.,abs(fract(along*2.+.5)-.5));
+col=(mix(c2,c1,max(ring*(.6+react*beat),rib*.5))+c2*.15)*exp(h.z*.16);` },
+  { id: 'pop3d', name: 'Floating cube (illusion)', group: '3D', depth: true, c1: '#19ff8c', c2: '#10263a',
+    body: `vec3 ro=vec3(eye.x*aspect,eye.y,eye.z),P=vec3(p.x,-p.y,0.),rd=normalize(P-ro);vec3 C=vec3(0.,.08*sin(t),.5);mat3 R=turn(t*.5,t*.35);float s=.3*scale*(1.+.15*react*beat);vec3 n;
+float d=boxHit(R*(ro-C),R*rd,s,n);vec3 L=normalize(vec3(.35,.9,.5));vec3 n2;float sh=boxHit(R*(P-C),R*L,s,n2);
+vec2 q=abs(fract(P.xy*2.+.5)-.5);col=(c2*.6+c2*smoothstep(.04,0.,min(q.x,q.y)))*(sh>0.?.25:1.);
+if(d>0.)col=cubeCol(R*(ro-C)+R*rd*d,n,s,R,c1,c2);` },
 ];
 export const visById = Object.fromEntries(VIS.map(v => [v.id, v]));

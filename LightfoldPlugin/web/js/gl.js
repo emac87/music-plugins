@@ -253,6 +253,12 @@ n=normalize(cross(dFdx(v_p),dFdy(v_p)));
 if(dot(n,ve)<0.)n=-n;
 if(u_e3b.x>0.){vec3 L=normalize(vec3(sin(u_e3b.y),.55,cos(u_e3b.y)));col*=mix(1.,.15+1.6*max(dot(n,L),0.),u_e3b.x);}
 if(u_e3c.x>0.){float t=clamp((v_d-u_nf.x)/max(1e-5,u_nf.y-u_nf.x),0.,1.);col*=mix(1.,1.-.92*t,u_e3c.x);}
+if(u_e3d.x>0.){vec3 rd=normalize(v_p-u_view)+1e-5;vec3 tt=(sign(rd)*u_half-v_p)/rd;float tm=min(tt.x,min(tt.y,tt.z));vec3 hp=v_p+rd*tm;vec3 q=abs(hp)/u_half;
+ vec2 g=q.x>q.y&&q.x>q.z?hp.yz:(q.y>q.z?hp.xz:hp.xy);vec2 gg=abs(fract(g*6.+.5)-.5);float line=smoothstep(.07,0.,min(gg.x,gg.y));
+ vec3 in3=(u_e3col*.9*line+.1)*(1.-.75*clamp(tm/(2.*length(u_half)),0.,1.));
+ vec3 oc=v_p-vec3(0.,.08*sin(u_e3d.y*2.),0.);float b=dot(oc,rd),h=b*b-dot(oc,oc)+u_e3d.z*u_e3d.z;
+ if(h>0.){float ts=-b-sqrt(h);if(ts>0.&&ts<tm){vec3 nn=normalize(oc+rd*ts);in3=u_e3col*(.2+.8*max(dot(nn,normalize(vec3(.4,.8,.5))),0.))+.3*pow(max(dot(nn,-rd),0.),10.);}}
+ col=mix(col,in3,u_e3d.x);}
 vec3 ad=vec3(0.);
 if(u_e3a.x>0.){float c=u_e3a.w<.5?v_p.x:u_e3a.w<1.5?v_p.y:u_e3a.w<2.5?v_p.z:atan(v_p.x,v_p.z)/6.2832;float d=c-(u_e3a.y*1.8-.9);if(u_e3a.w>2.5)d=fract(c-u_e3a.y+.5)-.5;ad+=u_e3col*u_e3a.x*exp(-d*d/(u_e3a.z*u_e3a.z));}
 if(u_e3b.z>0.){float rim=pow(1.-abs(dot(n,ve)),2.5);float bd=0.;if(u_e3b.w>.5){vec2 q=min(v_uv,1.-v_uv);bd=smoothstep(.07,0.,min(q.x,q.y));}ad+=u_e3col*u_e3b.z*max(rim,bd);}
@@ -304,7 +310,7 @@ export class Renderer {
     this.surf = this.prog(VS_SURF, FS_SURF);
     const drv = !!gl.getExtension('OES_standard_derivatives');
     this.surf3 = this.prog(VS_SURF3, (drv ? '#extension GL_OES_standard_derivatives : enable\n#define DRV\n' : '') +
-      FS_SURF.replace('varying vec2 v_uv;', 'varying vec2 v_uv;varying vec3 v_p;varying float v_d;uniform vec4 u_e3a,u_e3b,u_e3c;uniform vec3 u_eye,u_e3col;uniform vec2 u_nf;').replace('float a=u_op*ga;', FX3 + 'float a=u_op*ga;'));
+      FS_SURF.replace('varying vec2 v_uv;', 'varying vec2 v_uv;varying vec3 v_p;varying float v_d;uniform vec4 u_e3a,u_e3b,u_e3c,u_e3d;uniform vec3 u_eye,u_e3col,u_view,u_half;uniform vec2 u_nf;').replace('float a=u_op*ga;', FX3 + 'float a=u_op*ga;'));
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -388,7 +394,7 @@ export class Renderer {
     const f = (n, v) => { if (u[n]) gl.uniform1f(u[n], v); };
     f('t', o.t); f('bass', a.bass); f('mid', a.mid); f('treb', a.treb); f('level', a.level); f('beat', a.beat);
     f('react', o.react); f('scale', o.scale); f('aspect', o.aspect);
-    if (u.c1) gl.uniform3fv(u.c1, hex(o.c1)); if (u.c2) gl.uniform3fv(u.c2, hex(o.c2));
+    if (u.c1) gl.uniform3fv(u.c1, hex(o.c1)); if (u.c2) gl.uniform3fv(u.c2, hex(o.c2)); if (u.eye) gl.uniform3fv(u.eye, o.eye || [0, 0, 2.5]);
     if (u.spec) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.spec); gl.uniform1i(u.spec, 0); }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad); gl.enableVertexAttribArray(pr.a_pos);
     gl.vertexAttribPointer(pr.a_pos, 2, gl.FLOAT, false, 0, 0);
@@ -471,9 +477,10 @@ export class Renderer {
       [A * P[8], A * P[9], A * P[10], A * P[11] + B], [P[8], P[9], P[10], P[11]]];
       const mat = new Float32Array(16); for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) mat[c * 4 + rr] = rows[rr][c];
       gl.uniformMatrix4fv(u.u_m, false, mat);
-      const x = e.x3 || { a: [0, 0, 1, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 1], col: [1, 1, 1] };
+      const x = e.x3 || { a: [0, 0, 1, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 1], d: [0, 0, .2, 0], col: [1, 1, 1], view: null, half: [.5, .5, .5] };
       gl.uniform4fv(u.u_e3a, x.a); gl.uniform4fv(u.u_e3b, x.b); gl.uniform4fv(u.u_e3c, x.c); gl.uniform3fv(u.u_e3col, x.col);
       gl.uniform3fv(u.u_eye, m3.eye); gl.uniform2f(u.u_nf, m3.lo, m3.hi);
+      gl.uniform4fv(u.u_e3d, x.d); gl.uniform3fv(u.u_view, x.view || m3.eye); gl.uniform3fv(u.u_half, x.half);
       gl.bindBuffer(gl.ARRAY_BUFFER, r.vbuf3); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.ibuf3);
       gl.enableVertexAttribArray(pr.a_pos); gl.enableVertexAttribArray(pr.a_uv);
       gl.vertexAttribPointer(pr.a_pos, 3, gl.FLOAT, false, 20, 0); gl.vertexAttribPointer(pr.a_uv, 2, gl.FLOAT, false, 20, 12);

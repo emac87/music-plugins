@@ -48,7 +48,7 @@ const SHAPES = {
 };
 const defFx = () => ({ kal: 0, mirror: 0, pix: 0, zoom: 1, rot: 0, spin: 0, wave: 0, split: 0, hue: 0, hueSpin: 0, invert: 0, edge: 0 });
 const defMod = () => ({ src: 'none', target: 'zoom', amt: .5 });
-const defFx3 = () => ({ light: .35, lightSpeed: .3, sweep: 0, sweepDir: 0, sweepSpeed: .4, sweepWidth: .15, edges: 0, fade: 0, rings: 0, ringSpeed: .5, color: '#ffffff', react: 0 });
+const defFx3 = () => ({ hollow: 0, orb: .2, viewAt: 0, vAz: .6, vEl: .3, vDist: 4, light: .35, lightSpeed: .3, sweep: 0, sweepDir: 0, sweepSpeed: .4, sweepWidth: .15, edges: 0, fade: 0, rings: 0, ringSpeed: .5, color: '#ffffff', react: 0 });
 const defGrid = () => ({ cols: 1, rows: 1, gap: .06, mode: 0 });
 const defLine = () => ({ style: 'chase', width: 8, glow: .6, color: '#27e6ff', color2: '#ff2bb5', speed: 1, closed: true, react: 'none', amt: .7 });
 const defFollow = () => ({ mode: 'none', size: .2, amt: .8, color: '#27e6ff' });
@@ -89,7 +89,10 @@ function newModel(type, data, name) {
 function fx3(s) {
   const f = s.fx3 || defFx3(), k = 1 - f.react + f.react * Math.min(2, .2 + audio.level * 1.6 + audio.beat);
   return { a: [f.sweep * k, (T * f.sweepSpeed) % 1, Math.max(.02, f.sweepWidth), f.sweepDir], b: [f.light, T * f.lightSpeed * 3, f.edges * k, s.model.type === 'box' ? 1 : 0],
-    c: [f.fade, f.rings * k, (T * f.ringSpeed) % 1, 28], col: hex(f.color) };
+    c: [f.fade, f.rings * k, (T * f.ringSpeed) % 1, 28], col: hex(f.color), d: [f.hollow, T, f.orb, 0],
+    // where the audience stands, in the object's own space (null = at the projector)
+    view: f.viewAt ? [f.vDist * Math.sin(f.vAz) * Math.cos(f.vEl), f.vDist * Math.sin(f.vEl), f.vDist * Math.cos(f.vAz) * Math.cos(f.vEl)] : null,
+    half: s.model.type === 'file' ? [.5, .5, .5] : (m => s.model.dims.map(v => v / m / 2))(Math.max(...s.model.dims) || 1) };
 }
 // Works out (and remembers) the shape and the camera of a 3D object, and where its pin points land in the picture.
 function m3(s) {
@@ -251,7 +254,7 @@ function sourceTex(s, dt) {
     const t = (clock.get(s.id) || 0) + dt * src.p.speed; clock.set(s.id, t);
     const d = src.p.drive, e = d && d !== 'audio' ? midi.env[+d.slice(2) - 1] : -1;
     const drive = e < 0 ? audio : { bass: e, mid: e, treb: e, level: e, beat: e };
-    const tex = R.visual(s.id, src.visual, { t, react: src.p.react, scale: src.p.scale, c1: src.p.c1, c2: src.p.c2, aspect: surfAspect(s), audio: drive });
+    const tex = R.visual(s.id, src.visual, { t, react: src.p.react, scale: src.p.scale, c1: src.p.c1, c2: src.p.c2, aspect: surfAspect(s), audio: drive, eye: [src.p.vx || 0, src.p.vy || 0, src.p.vd || 2.5] });
     return tex && { tex, fit: NOFIT };
   }
   if (src.type === 'media') {
@@ -708,13 +711,19 @@ function model3UI(s) {
     slider('Depth fade', s.fx3, 'fade', 0, 1, .01),
     slider('Depth rings', s.fx3, 'rings', 0, 2, .01), slider('Ring speed', s.fx3, 'ringSpeed', 0, 2, .01),
     h('label', { class: 'row' }, h('span', { class: 'lab' }, 'Light colour'), h('input', { type: 'color', value: s.fx3.color, oninput: e => { s.fx3.color = e.target.value; save(); } })),
-    slider('Follow music', s.fx3, 'react', 0, 1, .01)];
+    slider('Follow music', s.fx3, 'react', 0, 1, .01),
+    h('h3', {}, 'Depth illusion'),
+    h('p', { class: 'hint' }, 'Makes the object look hollow, with a glowing ball floating inside. It is drawn for one viewing spot and looks right from there. Best on boxes.'),
+    slider('Hollow', s.fx3, 'hollow', 0, 1, .01), slider('Ball size', s.fx3, 'orb', 0, .45, .01),
+    select('Viewer stands', s.fx3.viewAt, [[0, 'At the projector'], [1, 'Somewhere else (set below)']], v => { s.fx3.viewAt = +v; renderRight(); save(); }),
+    s.fx3.viewAt ? [slider('Around', s.fx3, 'vAz', -3.15, 3.15, .01), slider('Height', s.fx3, 'vEl', -1.2, 1.2, .01), slider('Distance', s.fx3, 'vDist', 1, 12, .1)] : null];
 }
 function renderRight() {
   const Rp = $('right'), s = selS();
   if (!s) { Rp.replaceChildren(h('p', { class: 'hint' }, 'Select a surface to change what it shows and how it is warped.')); return; }
   if (s.kind === 'outline') return outlinePanel(Rp, s);
   const src = s.src, groups = [...new Set(VIS.map(v => v.group))];
+  if (src.p.vd == null) { src.p.vx = 0; src.p.vy = 0; src.p.vd = 2.5; }
   const setType = t => { src.type = t; if ((t === 'camera' || t === 'screen') && !streams[t]) startStream(t); renderRight(); save(); };
   const shape = k => { s.mask = k ? SHAPES[k]() : null; renderRight(); save(); };
   const srcUI = [];
@@ -723,6 +732,8 @@ function renderRight() {
       groups.map(g => h('optgroup', { label: g }, VIS.filter(v => v.group === g).map(v => h('option', { value: v.id, selected: v.id === src.visual }, v.name)))))),
     select('Driven by', src.p.drive || 'audio', [['audio', 'Audio (mic or music file)'], ...CHANS], v => { src.p.drive = v; save(); }),
     slider('Speed', src.p, 'speed', 0, 4, .01, { midi: { k: 'p', id: s.id, key: 'speed' } }),
+    visById[src.visual] && visById[src.visual].depth ? [h('p', { class: 'hint' }, 'A depth illusion: it looks right from one viewing spot. Set where the viewer is, measured from the middle of this surface (distance in surface heights).'),
+      slider('Viewer left/right', src.p, 'vx', -3, 3, .01), slider('Viewer up/down', src.p, 'vy', -3, 3, .01), slider('Viewer distance', src.p, 'vd', .4, 10, .05)] : null,
     slider('Music', src.p, 'react', 0, 1, .01, { midi: { k: 'p', id: s.id, key: 'react' } }),
     slider('Size', src.p, 'scale', .25, 4, .01, { midi: { k: 'p', id: s.id, key: 'scale' } }),
     h('label', { class: 'row' }, h('span', { class: 'lab' }, 'Colours'), h('input', { type: 'color', value: src.p.c1, oninput: e => { src.p.c1 = e.target.value; save(); } }), h('input', { type: 'color', value: src.p.c2, oninput: e => { src.p.c2 = e.target.value; save(); } })));
