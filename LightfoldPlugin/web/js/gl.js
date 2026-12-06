@@ -159,6 +159,13 @@ function parseGLB(buf) {
   }
   return finishGeo(pos, hasUV ? new Float32Array(uv) : null, idx);
 }
+// A built-in model (see models.js): unpack it and lay the picture on it from the front.
+export function libGeo(m) {
+  const q = dec(m.v, Int16Array), pos = new Float32Array(q.length), uv = new Float32Array(q.length / 3 * 2);
+  for (let i = 0; i < q.length; i++) pos[i] = q[i] / 65534;
+  for (let i = 0; i < q.length / 3; i++) { uv[i * 2] = pos[i * 3] / m.size[0] + .5; uv[i * 2 + 1] = .5 - pos[i * 3 + 1] / m.size[1]; }
+  return finishGeo(pos, uv, dec(m.i, Uint16Array));
+}
 export async function loadModelFile(file) {
   const name = file.name.toLowerCase();
   if (name.endsWith('.obj')) return parseOBJ(await file.text());

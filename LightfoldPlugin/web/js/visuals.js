@@ -145,5 +145,41 @@ col=(mix(c2,c1,max(ring*(.6+react*beat),rib*.5))+c2*.15)*exp(h.z*.16);` },
 float d=boxHit(R*(ro-C),R*rd,s,n);vec3 L=normalize(vec3(.35,.9,.5));vec3 n2;float sh=boxHit(R*(P-C),R*L,s,n2);
 vec2 q=abs(fract(P.xy*2.+.5)-.5);col=(c2*.6+c2*smoothstep(.04,0.,min(q.x,q.y)))*(sh>0.?.25:1.);
 if(d>0.)col=cubeCol(R*(ro-C)+R*rd*d,n,s,R,c1,c2);` },
+  // ---- Spells: looks rebuilt from the spell effects in Unitas Arcana (black hole, portal, beam, pulse, aura, explosion) ----
+  { id: 'blackhole', name: 'Black hole', group: 'Spells', c1: '#ff9a3d', c2: '#7a2bff',
+    body: `float r=length(p)+1e-4,a=atan(p.y,p.x),R=.3*scale*(1.+.12*react*bass);
+vec2 lp=p*(1.+R*R*1.6/(r*r));float st=step(.992,hash(floor(lp*34.)))*smoothstep(R*1.2,R*2.4,r);
+float sw=fbm(vec2(a*1.6+t*1.2+2.4*R/r,r*5.-t*1.6));float disk=exp(-pow((r-R*1.75)/(R*.75),2.));
+float tilt=exp(-pow(p.y/(R*.22),2.))*smoothstep(R*3.4,R*1.1,abs(p.x))*smoothstep(R*.9,R*1.3,r);
+col=vec3(st)*.8+mix(c2,c1,sw)*disk*(.5+1.3*sw)+c1*tilt*(.7+.6*sw)+vec3(1.,.95,.85)*smoothstep(.03*scale,0.,abs(r-R*1.07))*(1.+react*beat);
+col*=smoothstep(R*.96,R*1.04,r);` },
+  { id: 'portal', name: 'Portal (illusion)', group: 'Spells', depth: true, c1: '#35e0ff', c2: '#2a0a66',
+    body: `float Rd=.82*scale;vec2 q=vec2(p.x,-p.y)/Rd;float r=length(q);vec3 cam=vec3(eye.x*aspect,eye.y,eye.z)/Rd;
+if(r<=1.){vec3 P=vec3(q,0.),d=normalize(P-cam),dd=vec3(d.xy,d.z/1.8);float A=dot(dd,dd),B=dot(P,dd),C=dot(P,P)-1.;float tt=(-B+sqrt(max(B*B-A*C,0.)))/A;vec3 h=P+tt*dd;
+ float dep=clamp(abs(h.z),0.,1.),ang=atan(h.y,h.x),df=pow(1.-dep,1.6);
+ float rings=smoothstep(.82,1.,.5+.5*sin(dep*7.*6.2832-t*2.2));float streaks=pow(.5+.5*sin(ang*28.+dep*2.5*6.2832+t*.4),8.);
+ col=c2*.35*df+c1*(pow(r,14.)*2.+pow(1.-dep,5.)*.9+(rings*.6+streaks*.45)*df*(.7+react*beat));}
+else col=c1*exp(-(r-1.)*9.)*(1.+.5*react*bass);` },
+  { id: 'beam', name: 'Energy beam', group: 'Spells', c1: '#7df9ff', c2: '#2b6bff',
+    body: `float w=.07*scale*(1.+.8*react*bass);float wob=.05*(fbm(vec2(p.x*3.-t*5.,t))-.5);float d=abs(p.y+wob);
+float n=fbm(vec2(p.x*4.-t*9.,p.y*22.));float n2=fbm(vec2(p.x*9.-t*14.,p.y*40.+3.));
+col=c2*smoothstep(w*5.,0.,d)*(.4+1.2*n)+c1*smoothstep(w*2.2,0.,d)*(.6+n2)+vec3(1.)*smoothstep(w*.7,0.,d);
+col+=c1*.5*pow(n2,3.)*smoothstep(w*9.,w*2.,d);` },
+  { id: 'pulse', name: 'Pulse wave', group: 'Spells', c1: '#ff4fa0', c2: '#35e0ff',
+    body: `float r=length(p),a=atan(p.y,p.x);col=vec3(0.);
+for(int i=0;i<3;i++){float ph=fract(t*.45+float(i)/3.);float rr=ph*1.9*scale;float wv=.03+.05*ph;float n=fbm(vec2(a*3.+float(i)*7.,t))*.08*ph;
+ float ring=smoothstep(wv,0.,abs(r-rr+n));col+=mix(c1,c2,ph)*ring*(1.-ph)*(1.4+react*beat*1.5)+mix(c1,c2,ph)*.25*smoothstep(rr,rr-.5,r)*smoothstep(rr-.6,rr,r)*(1.-ph);}
+col+=c1*.6*exp(-r*r*30.)*(1.+react*bass*2.);` },
+  { id: 'aura', name: 'Aura', group: 'Spells', c1: '#ffd23f', c2: '#ff3d1b',
+    body: `vec2 q=vec2(p.x,p.y);float n=fbm(vec2(q.x*3.,q.y*2.2+t*2.2)),n2=fbm(vec2(q.x*7.+4.,q.y*5.+t*3.6));
+float body=length(q*vec2(1.9/scale,.85/scale)+vec2(0.,-.05));float m=smoothstep(1.,.25,body+(n-.5)*.7);
+float st=pow(.5+.5*sin(q.x*46.+n2*6.),10.)*smoothstep(.2,1.,m);
+col=mix(c2,c1,clamp(n*1.4-.1,0.,1.))*m*(.8+react*level*1.4)+c1*st*.6+vec3(1.)*pow(m,6.)*.5;` },
+  { id: 'explosion', name: 'Explosion', group: 'Spells', c1: '#ffb53d', c2: '#ff2a1b',
+    body: `float r=length(p),a=atan(p.y,p.x);float ph=fract(t*.4);float seed=floor(t*.4);float rr=(.15+1.5*sqrt(ph))*scale;
+float n=fbm(p*4.+vec2(seed*9.,t*.6));float fire=smoothstep(rr,rr-.55,r+(n-.5)*.5)*pow(1.-ph,1.3);
+float sp=pow(.5+.5*sin(a*37.+hash(vec2(seed,2.))*6.),24.)*smoothstep(rr*1.25,rr*.7,r)*smoothstep(rr*.3,rr*.9,r)*(1.-ph);
+float shock=smoothstep(.03,0.,abs(r-rr*1.15))*(1.-ph);
+col=mix(c2,c1,clamp(fire*1.5+n*.4-.3,0.,1.))*fire*2.2+c1*sp*1.5+vec3(1.)*(shock*.7+exp(-r*r*8.)*smoothstep(.18,0.,ph)*2.5)+c2*.25*exp(-r*2.)*(1.-ph)*(1.+react*beat);` },
 ];
 export const visById = Object.fromEntries(VIS.map(v => [v.id, v]));

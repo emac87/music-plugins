@@ -1,4 +1,5 @@
-import { Renderer, evalWarp, resampleGrid, hex, primGeo, packGeo, unpackGeo, loadModelFile, project, startCam, affCam, fitFlat, solveCam, camCentre, hull } from './gl.js';
+import { Renderer, evalWarp, resampleGrid, hex, primGeo, packGeo, unpackGeo, loadModelFile, project, startCam, affCam, fitFlat, solveCam, camCentre, hull, libGeo } from './gl.js';
+import { MODELS } from './models.js';
 import { VIS, visById } from './visuals.js';
 import { Audio, Midi, Store } from './io.js';
 import { SHOWS, LOOKS } from './presets.js';
@@ -92,13 +93,13 @@ function fx3(s) {
     c: [f.fade, f.rings * k, (T * f.ringSpeed) % 1, 28], col: hex(f.color), d: [f.hollow, T, f.orb, 0],
     // where the audience stands, in the object's own space (null = at the projector)
     view: f.viewAt ? [f.vDist * Math.sin(f.vAz) * Math.cos(f.vEl), f.vDist * Math.sin(f.vEl), f.vDist * Math.cos(f.vAz) * Math.cos(f.vEl)] : null,
-    half: s.model.type === 'file' ? [.5, .5, .5] : (m => s.model.dims.map(v => v / m / 2))(Math.max(...s.model.dims) || 1) };
+    half: s.model.type === 'file' || s.model.type === 'lib' ? [.5, .5, .5] : (m => s.model.dims.map(v => v / m / 2))(Math.max(...s.model.dims) || 1) };
 }
 // Works out (and remembers) the shape and the camera of a 3D object, and where its pin points land in the picture.
 function m3(s) {
   const M = s.model, asp = state.out.h / state.out.w; let r = m3RT.get(s.id); if (!r) { r = {}; m3RT.set(s.id, r); }
-  const gk = M.type + ':' + M.dims.join() + ':' + (M.data ? M.data.v.length : 0);
-  if (r.gk !== gk) { r.geo = M.type === 'file' ? unpackGeo(M.data) : primGeo(M.type, M.dims); r.gk = gk; r.key = s.id + gk; r.ck = null; }
+  const gk = M.type + ':' + M.dims.join() + ':' + (M.data ? M.data.v.length : 0) + ':' + (M.lib || '');
+  if (r.gk !== gk) { const lib = M.type === 'lib' && MODELS.find(x => x.id === M.lib); r.geo = M.type === 'file' ? unpackGeo(M.data) : lib ? libGeo(lib) : primGeo(M.type === 'lib' ? 'box' : M.type, M.dims); r.gk = gk; r.key = s.id + gk; r.ck = null; }
   const ck = JSON.stringify([M.view, M.aff, M.pins, asp]);
   if (r.ck !== ck) {
     const keys = r.geo.keys, base = affCam(M.aff, startCam(M.view, asp)), ids = Object.keys(M.pins).map(Number).filter(i => keys[i]);
@@ -126,14 +127,41 @@ function shiftAll(s, dx, dy) {
   if (s.kind === 'model') return m3Shift(s, p => [p[0] + dx, p[1] + dy]);
   for (const q of mates(s)) q.pts = q.pts.map(p => [p[0] + dx, p[1] + dy]);
 }
-function pickModel() {
+// ---------- Models library: built-in models and every model file you have imported, kept for next time ----------
+const MODEL_KEY = 'lightfold.models.v1';
+const myModels = () => { try { return JSON.parse(localStorage.getItem(MODEL_KEY)) || []; } catch (e) { return []; } };
+function putModel(s, quiet) { state.surfaces.push(s); sel = s.id; selPt = null; closePresets(); renderAll(); save(); if (!quiet) toast(s.name + ' added. Turn it to match, or pin its dots onto the real thing.'); }
+function addLibModel(m) { const s = newModel('lib', null, m.name); s.model.lib = m.id; s.model.view = { yaw: .35, pitch: .1, size: 2 }; m3(s); putModel(s); }
+async function addMyModel(e) {
+  try { const rec = await Store.get('model:' + e.id); if (!rec) throw new Error('missing'); putModel(newModel('file', rec.data, e.name.slice(0, 18))); }
+  catch (er) { toast(e.name + ' is no longer stored on this device. Import it again.'); }
+}
+function importModel() {
   const inp = h('input', { type: 'file', accept: '.obj,.glb' });
   inp.addEventListener('change', async () => {
     const f = inp.files[0]; if (!f) return;
-    try { const g = await loadModelFile(f), s = newModel('file', packGeo(g), f.name.replace(/\.[^.]+$/, '').slice(0, 18)); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); toast(f.name + ': ' + g.v.length / 3 + ' points. Turn it to match, then pin its dots onto the real thing.'); }
-    catch (e) { toast(e.message || 'That file could not be read.'); }
+    try {
+      const g = await loadModelFile(f), data = packGeo(g), name = f.name.replace(/\.[^.]+$/, ''), id = uid();
+      try { await Store.put('model:' + id, { name, data }); localStorage.setItem(MODEL_KEY, JSON.stringify([...myModels(), { id, name, n: g.v.length / 3 }])); } catch (e) { toast('Added, but it could not be kept in the library on this device.'); }
+      putModel(newModel('file', data, name.slice(0, 18)), true); toast(f.name + ': ' + g.v.length / 3 + ' points. It is in your Models library now.');
+    } catch (e) { toast(e.message || 'That file could not be read.'); }
   });
   inp.click();
+}
+function openModels() {
+  closePresets();
+  const mine = myModels();
+  const card = (name, about, onclick, extra) => h('div', { class: 'card' }, h('div', { class: 'sw', style: 'background:linear-gradient(135deg,#35e0ff,#2a1466)' }),
+    h('div', { class: 'ctext' }, h('b', {}, name), h('p', {}, about)), h('div', { class: 'cbtn' }, h('button', { class: 'primary', onclick }, 'Add'), extra));
+  document.body.append(h('div', { id: 'presets', class: 'sheet', onclick: e => { if (e.target.id === 'presets') closePresets(); } },
+    h('div', {}, h('div', { class: 'shead' }, h('b', {}, 'Models'), h('div', { class: 'tabs' }, h('button', { class: 'primary', onclick: importModel }, 'Import a model file (.obj, .glb)')), h('button', { onclick: closePresets, title: 'Close' }, '✕')),
+      h('p', { class: 'hint' }, 'A model is a 3D shape to light up: Lightfold puts its own visuals, pictures or video on it, with the 3D light on top. Models stand still in their rest pose.'),
+      h('h3', {}, 'Built in'),
+      h('div', { class: 'cards' }, MODELS.map(m => card(m.name, 'From ' + m.from + '. ' + m.n.toLocaleString() + ' points.', () => addLibModel(m)))),
+      h('h3', {}, 'Imported by you'),
+      mine.length ? h('div', { class: 'cards' }, mine.map(e => card(e.name, e.n.toLocaleString() + ' points. Kept on this device.', () => addMyModel(e),
+        h('button', { class: 'danger', onclick: async () => { if (!await ask('Remove "' + e.name + '" from the library? Projects that already use it keep their copy.')) return; try { await Store.del('model:' + e.id); } catch (er) { } localStorage.setItem(MODEL_KEY, JSON.stringify(myModels().filter(x => x.id !== e.id))); openModels(); } }, 'Delete'))))
+        : h('p', { class: 'hint' }, 'Nothing imported yet. Use the Import button above; each model you import is kept here for next time.'))));
 }
 
 // A box (3D object): three ordinary surfaces, one per face the projector can see, that share their corners.
@@ -499,24 +527,37 @@ const PRESET_KEY = 'lightfold.presets.v1';
 const box4 = b => [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]];
 function dress(s, d) { // put a look (source, effects, reactions...) on a surface
   if (d.src) {
-    const { speed, react, scale, c1, c2, drive, ...rest } = d.src, v = d.src.visual && visById[d.src.visual];
+    const { speed, react, scale, c1, c2, drive, vx, vy, vd, ...rest } = d.src, v = d.src.visual && visById[d.src.visual];
     Object.assign(s.src, rest); if (d.src.visual) s.src.type = 'visual';
-    const given = Object.fromEntries(Object.entries({ speed, react, scale, c1, c2, drive }).filter(([, x]) => x !== undefined));
+    const given = Object.fromEntries(Object.entries({ speed, react, scale, c1, c2, drive, vx, vy, vd }).filter(([, x]) => x !== undefined));
     s.src.p = Object.assign({}, s.src.p, d.src.visual ? { speed: 1, react: .5, scale: 1, drive: 'audio', c1: v.c1, c2: v.c2 } : {}, given);
   }
   if (d.fx) s.fx = Object.assign(defFx(), d.fx);
+  if (d.fx3 && s.kind === 'model') s.fx3 = Object.assign(defFx3(), d.fx3);
   if (d.mods) s.mods = [0, 1].map(i => Object.assign(defMod(), d.mods[i]));
   for (const k of ['grid', 'edge', 'follow', 'line']) if (d[k] && s[k]) Object.assign(s[k], d[k]);
   for (const k of ['blend', 'opacity']) if (d[k] !== undefined) s[k] = d[k];
 }
 function buildSurface(d) {
+  if (d.model) { // a 3D object: { type, lib, dims, yaw, pitch, size, at: [x, y] in the output }
+    const o = d.model, s = newModel(o.type || 'box', null, d.name); s.name = d.name || s.name; if (o.lib) s.model.lib = o.lib; if (o.dims) s.model.dims = o.dims;
+    s.model.view = { yaw: o.yaw ?? .65, pitch: o.pitch ?? .45, size: o.size ?? 1 }; const at = o.at || [.5, .5]; s.model.aff = [1, 0, at[0] - .5, 0, 1, at[1] - .5];
+    dress(s, d); m3(s); return norm(s);
+  }
   const s = newSurface(d.kind || 'quad'); s.name = d.name || s.name;
   if (d.pts) s.pts = clone(d.pts); else if (d.box) s.pts = box4(d.box);
   if (d.bend) { resampleGrid(s, 4, 2); s.pts = s.pts.map((q, i) => [q[0], q[1] - Math.sin(Math.PI * (i % 5) / 4) * d.bend]); } // bow it like a curved screen
   dress(s, d); return norm(s);
 }
+// A linked-face box in a show: { cube: { at: [x, y], r: size, faces: [top, left, right] } } becomes its three faces.
+function buildCube(d) {
+  const o = d.cube, f = newBox(), a = state.out.h / state.out.w, r = o.r || .3, dx = r * .866 * a, [cx, cy] = o.at || [.5, .5];
+  const T = [cx, cy - r], B = [cx, cy + r], C = [cx, cy], TL = [cx - dx, cy - r / 2], TR = [cx + dx, cy - r / 2], BL = [cx - dx, cy + r / 2], BR = [cx + dx, cy + r / 2];
+  [[T, TR, TL, C], [TL, C, BL, B], [C, TR, B, BR]].forEach((pts, i) => { f[i].pts = pts.map(p => [p[0], p[1]]); f[i].name = (d.name || 'Box') + ' ' + ['top', 'left', 'right'][i]; dress(f[i], { fx: {}, mods: [], ...(o.faces[i] || o.faces[0]) }); norm(f[i]); });
+  return f;
+}
 function buildShow(def) {
-  const surfaces = def.surfaces.map(buildSurface);
+  const surfaces = def.surfaces.flatMap(d => d.cube ? buildCube(d) : [buildSurface(d)]);
   const scenes = (def.scenes || []).map(sc => {
     const surf = {};
     surfaces.forEach((x, i) => { const c = clone(x); dress(c, { fx: {}, mods: [], ...(sc.looks[i] || {}) }); surf[x.id] = { visible: c.visible, opacity: c.opacity, src: c.src, fx: c.fx, mods: c.mods, follow: c.follow, grid: c.grid, line: c.line }; });
@@ -536,6 +577,7 @@ async function loadShow(pr) {
 }
 function loadLook(l) {
   const s = selS(); if (!s || s.kind === 'outline') { toast('Select a surface first. A look changes what that surface shows.'); return; }
+  if (l.needs3D && s.kind !== 'model') { toast('This look is for 3D objects. Add one with + 3D object or Models, then select it.'); return; }
   const d = { fx: {}, mods: [], ...l }; if (l.keepSource) delete d.src;
   dress(s, d); closePresets(); renderAll(); save(); toast(l.name + ' is on ' + s.name);
 }
@@ -644,9 +686,9 @@ async function importProject(file) {
 // ---------- left panel ----------
 // Asks which 3D object to add.
 function add3D() {
-  const put = type => { close(); if (type === 'file') return pickModel(); const s = newModel(type); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); toast('Turn it to match the real thing, then drag its dots onto the same spots there'); };
+  const put = type => { close(); const s = newModel(type); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); toast('Turn it to match the real thing, then drag its dots onto the same spots there'); };
   const box = h('div', { class: 'ask' }, h('div', { class: 'box' }, h('p', {}, 'Which 3D object?'),
-    h('div', { class: 'btns' }, btn('Box', () => put('box')), btn('Cylinder', () => put('cyl')), btn('Sphere', () => put('sphere')), btn('Model file (.obj, .glb)', () => put('file')), btn('Cancel', () => close()))));
+    h('div', { class: 'btns' }, btn('Box', () => put('box')), btn('Cylinder', () => put('cyl')), btn('Sphere', () => put('sphere')), btn('Cancel', () => close()))));
   const close = () => box.remove(); document.body.appendChild(box);
 }
 function renderLeft() {
@@ -655,7 +697,7 @@ function renderLeft() {
   const add = kind => { const s = newSurface(kind); state.surfaces.push(s); sel = s.id; selPt = null; renderAll(); save(); };
   fill(L,
     h('h3', {}, 'Surfaces'),
-    h('div', { class: 'btns' }, btn('+ Quad', () => add('quad')), btn('+ Triangle', () => add('tri')), btn('+ Circle', () => add('circle')), btn('+ Shape', () => add('free')), btn('+ Outline', () => add('outline')), btn('+ 3D object', add3D), btn('+ Box (3D)', () => { const f = newBox(); state.surfaces.push(...f); sel = f[0].id; selPt = null; renderAll(); save(); toast('Box added: drag its 7 corners onto the corners of the real box'); })),
+    h('div', { class: 'btns' }, btn('+ Quad', () => add('quad')), btn('+ Triangle', () => add('tri')), btn('+ Circle', () => add('circle')), btn('+ Shape', () => add('free')), btn('+ Outline', () => add('outline')), btn('+ 3D object', add3D), btn('Models', openModels), btn('+ Box (3D)', () => { const f = newBox(); state.surfaces.push(...f); sel = f[0].id; selPt = null; renderAll(); save(); toast('Box added: drag its 7 corners onto the corners of the real box'); })),
     list.length ? list.map(s => h('div', { class: 'item' + (s.id === sel ? ' sel' : ''), onclick: () => { sel = s.id; selPt = null; renderAll(); } },
       h('input', { type: 'checkbox', checked: s.visible, title: 'Show or hide', onclick: e => e.stopPropagation(), onchange: e => { s.visible = e.target.checked; save(); } }),
       h('span', { class: 'grow' }, s.name),
@@ -695,7 +737,7 @@ function model3UI(s) {
   return [h('h3', {}, '3D object'),
     h('p', { class: 'hint' }, n >= 6 ? (r.solved ? 'Lined up from ' + n + ' pinned dots. ' + where + ' Pin more dots, or nudge them, to tighten the fit.' : n + ' dots pinned, but they do not agree with each other yet. Check each orange dot sits on the right spot of the real thing.')
       : 'Step 1: turn and tilt it until you see the same sides the projector sees. Step 2: drag its dots onto the same spots on the real thing (orange = pinned). ' + n + ' of 6 pinned; from 6 on, Lightfold works out where the projector is and the fit becomes exact.'),
-    M.type === 'file' ? null : h('div', { class: 'btns' }, dim('Wide', 0), dim('High', 1), dim('Deep', 2)),
+    M.type === 'file' || M.type === 'lib' ? null : h('div', { class: 'btns' }, dim('Wide', 0), dim('High', 1), dim('Deep', 2)),
     slider('Turn', M.view, 'yaw', -3.15, 3.15, .01, { on: re }), slider('Tilt', M.view, 'pitch', -1.57, 1.57, .01, { on: re }), slider('Start size', M.view, 'size', .2, 3, .01, { on: re }),
     h('div', { class: 'btns' },
       btn('Unpin this dot', () => { if (selPt == null || !M.pins[selPt]) return toast('Tap an orange dot first'); delete M.pins[selPt]; re(); renderRight(); }),
