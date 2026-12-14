@@ -22,6 +22,7 @@ push at the end. Every plug-in is its own independent project: nothing is shared
 | Omnimaster | Omnimaster (mastering assistant like Logic's, records its output; Mac AU/VST3) | https://claude.ai/artifact/Dq3M4XiuhYfWyCvKXAhfGZ |
 | LightfoldLink | Lightfold Link (VST3 + AU; sends a track's sound, MIDI and tempo to the Lightfold projection mapping app) | https://claude.ai/artifact/HWYGiDVG1mmmY7pTHTDXxD (Lightfold's brief) |
 | LightfoldPlugin | Lightfold plug-in (all of Lightfold inside a DAW: VST3 + AU, web core in a web view, own projector output window) | https://claude.ai/artifact/HWYGiDVG1mmmY7pTHTDXxD (Lightfold's brief) |
+| Overture | Overture (classical MIDI generator: AUv3 MIDI FX + standalone, Mac/iPhone/iPad, XcodeGen) | https://claude.ai/artifact/5PXPXdJhxSo3mygdnHsvJ2 |
 | WebTap | Web Tap (working name; AUv3 instrument with a web browser inside: page audio comes out in the DAW; iPhone/iPad, hand-made Xcode project) | https://claude.ai/artifact/Te6uPRRYnyvrcqx1biMXGG |
 
 Read only the brief of the plug-in being worked on: its outline, "Next up" and the newest Session log rows.
@@ -35,7 +36,7 @@ Update it and add a one-line Session log entry at the end of every session.
   in the OMNI_SECTION default. **When you change one of them, remind Evan that the other two have the same code and ask whether he
   wants the change there too** (often yes for fixes to loaders, engine or sampling; he may say it's not needed). Same for
   PluginLook.h, which all five have a copy of.
-- Omnidelay, Omniverb, Shatterbeat, Roomprint, Murmur, Chimera, Omnimaster have their own CMakeLists.txt; Lockstep and DrumBridge are XcodeGen
+- Omnidelay, Omniverb, Shatterbeat, Roomprint, Murmur, Chimera, Omnimaster have their own CMakeLists.txt; Lockstep, DrumBridge and Overture are XcodeGen
   (project.yml). They build on their own from their folder; only Chimera has a GitHub build so far.
 - WebTap is a hand-made Xcode project with synced folders (AU/ = the plug-in, App/ = carrier app + test host); see its README.md.
 - LightfoldLink has its own CMakeLists.txt, tools/build_mac.command and GitHub build (lightfoldlink.yml). It belongs to the Lightfold project
