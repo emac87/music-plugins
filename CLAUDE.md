@@ -24,7 +24,7 @@ push at the end. Every plug-in is its own independent project: nothing is shared
 | LightfoldPlugin | Lightfold plug-in (all of Lightfold inside a DAW: VST3 + AU, web core in a web view, own projector output window) | https://claude.ai/artifact/HWYGiDVG1mmmY7pTHTDXxD (Lightfold's brief) |
 | Overture | Overture (classical MIDI generator: AUv3 MIDI FX + standalone, Mac/iPhone/iPad, XcodeGen) | https://claude.ai/artifact/5PXPXdJhxSo3mygdnHsvJ2 |
 | OvertureOrchestra | Overture Orchestra (16-part sampled orchestra set up for Overture's channels 1-9: Mac AU/VST3/app, iPhone/iPad AUv3) | Overture's brief |
-| Omnidrive | Omnidrive (working name; multiband saturation/distortion, 60 types, 4 stacked stages per band, LFOs; Mac AU/VST3/app, iPhone/iPad AUv3) | https://claude.ai/artifact/HjsanJETYjDRpFZykbgQSE |
+| Omnidrive | Omnidrive (App Store name "Omnidrive: Saturation"; multiband saturation/distortion, 60 types, 4 stacked stages per band, LFOs; Mac AU/VST3/app, iPhone/iPad AUv3) | https://claude.ai/artifact/HjsanJETYjDRpFZykbgQSE |
 | WebTap | Web Tap (working name; AUv3 instrument with a web browser inside: page audio comes out in the DAW; iPhone/iPad, hand-made Xcode project) | https://claude.ai/artifact/Te6uPRRYnyvrcqx1biMXGG |
 
 Read only the brief of the plug-in being worked on: its outline, "Next up" and the newest Session log rows.
