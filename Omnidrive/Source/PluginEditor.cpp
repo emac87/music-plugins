@@ -39,8 +39,9 @@ OmnidriveEditor::OmnidriveEditor (OmnidriveProcessor& p)
     scroll.setViewedComponent (&scrolled, false); scroll.setScrollBarThickness (8);
     for (juce::Component* k : std::initializer_list<juce::Component*> { &stages, &band, &motion, &play, &output }) addAndMakeVisible (k);
     ready = true;
+    const auto s = proc.editorSize; // read first: setting the limits resizes the window, which stores a new size
     setResizable (true, corner); setResizeLimits (360, 300, 2400, 1600);
-    const auto s = proc.editorSize; setSize (s.x >= 360 ? s.x : 1180, s.y >= 300 ? s.y : 780);
+    setSize (s.x >= 360 ? s.x : 1180, s.y >= 300 ? s.y : 780);
    #if JucePlugin_Build_Standalone
     if (proc.isApp()) if (auto* h = juce::StandalonePluginHolder::getInstance()) h->getMuteInputValue() = false; // we do our own muting (see processBlock), without JUCE's yellow strip
    #endif
