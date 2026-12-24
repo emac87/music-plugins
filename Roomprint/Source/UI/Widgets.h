@@ -98,6 +98,7 @@ namespace rpui
     {
     public:
         void setData (const std::vector<float>& env, float totalSecondsShown, double envRate, const std::vector<int>& markers);
+        juce::String emptyText { "Waiting for audio..." };   // shown until there is something to draw
         void paint (juce::Graphics&) override;
     private:
         std::vector<float> env; std::vector<int> markers;

@@ -357,7 +357,7 @@ void LiveWave::paint (Graphics& g)
     {
         g.setColour (Colours::dim);
         g.setFont (font (14.0f));
-        g.drawText ("Waiting for audio...", plot, Justification::centred);
+        g.drawText (emptyText, plot, Justification::centred);
         return;
     }
     const float pxPerEnv = plot.getWidth() / (float) (totalSeconds * envRate);

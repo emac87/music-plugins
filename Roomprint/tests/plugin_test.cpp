@@ -115,7 +115,8 @@ int main()
     // ---- 4. Snapshots ----
     {
         auto ed = std::unique_ptr<AudioProcessorEditor> (proc->createEditor());
-        for (auto [w, h, tag] : { std::tuple<int,int,const char*> { 940, 620, "desktop" }, { 390, 800, "phone" } })
+        ed->setVisible (true);
+        for (auto [w, h, tag] : { std::tuple<int,int,const char*> { 940, 620, "desktop" }, { 390, 800, "phone" }, { 340, 568, "smallphone" }, { 844, 390, "landscape" }, { 640, 900, "tablet" } })
         {
             ed->setSize (w, h);
             pump (150);
@@ -127,6 +128,11 @@ int main()
             if (auto* b = findButton (*ed, "Skip")) { b->onClick(); pump (100); snap (*ed, String (tag) + "_5_record"); }
             if (auto* b = findButton (*ed, "Record"))
             {
+                auto c = ed->getLocalArea (b, b->getLocalBounds()).getCentre();
+                auto* hit = ed->getComponentAt (c);
+                auto* hb = dynamic_cast<Button*> (hit);
+                std::printf ("%s: a tap on Record lands on: %s\n", tag, hb ? hb->getButtonText().toRawUTF8() : "something else");
+                check (hit == b, "Record button can be tapped");
                 b->onClick();
                 for (size_t pos = 0; pos + bs <= signal.size(); pos += bs)
                 {

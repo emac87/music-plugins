@@ -209,6 +209,7 @@ void CaptureWizard::goTo (Step s)
             setBody (U (kRecordText));
             recordButton.setButtonText ("Record");
             recInfo.setText ("Ready", dontSendNotification);
+            live.emptyText = "Press Record to start";
             live.setData ({}, 20.0f, proc.getCurrentSampleRate() / RoomprintProcessor::envelopeBlock, {});
             nextButton.setEnabled (true);
             showOnly ({ &body, &meter, &live, &recInfo, &recordButton, &backButton });
@@ -227,6 +228,7 @@ void CaptureWizard::goTo (Step s)
             title.setText ("Measuring...", dontSendNotification);
             stepLabel.setText ("Step 2 of 2", dontSendNotification);
             setBody ("Stay quiet. The sweep is playing and the mic is listening for the room's tail.");
+            live.emptyText = "Waiting for audio...";
             live.setData ({}, RoomprintProcessor::sweepSeconds + RoomprintProcessor::sweepTailSeconds,
                           proc.getCurrentSampleRate() / RoomprintProcessor::envelopeBlock, {});
             showOnly ({ &body, &meter, &live, &recInfo, &backButton });
@@ -349,6 +351,7 @@ void CaptureWizard::startRecording()
 {
     proc.startCapture (RoomprintProcessor::CaptureMode::impulse, maxClapSeconds);
     pending = Pending::claps;
+    live.emptyText = "Waiting for audio...";
     recordButton.setButtonText ("Stop");
     backButton.setEnabled (false);
 }
@@ -576,7 +579,15 @@ void CaptureWizard::layoutStep()
         case Step::record:
         {
             buttonRow ({ &backButton }, {});
-            recordButton.setBounds (backButton.getBounds().withX (r.getCentreX() - 90).withWidth (180));
+            if (narrow)
+            {
+                // Phone width: a lone Back button would fill the whole row and cover Record, so share the row.
+                auto row = backButton.getBounds();
+                backButton.setBounds (row.removeFromLeft (row.getWidth() / 3 - 4));
+                row.removeFromLeft (8);
+                recordButton.setBounds (row);
+            }
+            else recordButton.setBounds (backButton.getBounds().withX (r.getCentreX() - 90).withWidth (180));
             recInfo.setBounds (r.removeFromBottom (24));
             meter.setBounds (r.removeFromBottom (14));
             r.removeFromBottom (6);
